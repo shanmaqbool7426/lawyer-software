@@ -52,10 +52,13 @@ import type {
   PortalView,
   ReportsSummary,
   SignaturePayload,
+  SignatureRecord,
   SignatureRequestInput,
   SignatureRequestList,
   SignatureRequestSummary,
   SignatureRequestView,
+  SignatureSendInput,
+  SignatureSendResult,
   TrustEntry,
   TrustEntryInput,
   TrustLedger,
@@ -2955,6 +2958,161 @@ export const useDeleteSignatureRequest = <TError extends unknown = ErrorType<voi
       return useMutation(getDeleteSignatureRequestMutationOptions(options));
     }
 
+export const getGetSignatureRecordUrl = (id: string,
+    requestId: string,) => {
+
+
+
+
+  return `/api/cases/${id}/signature-requests/${requestId}`
+}
+
+/**
+ * @summary Read the signed record of a signature request
+ */
+export const getSignatureRecord = async (id: string,
+    requestId: string, options?: Parameters<typeof customFetch>[1]): Promise<SignatureRecord> => {
+
+  return customFetch<SignatureRecord>(getGetSignatureRecordUrl(id,requestId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetSignatureRecordQueryKey = (id: string,
+    requestId: string,) => {
+    return [
+    `/api/cases/${id}/signature-requests/${requestId}`
+    ] as const;
+    }
+
+
+export const getGetSignatureRecordQueryOptions = <TData extends unknown = Awaited<ReturnType<typeof getSignatureRecord>>, TError = ErrorType<void>>(id: string,
+    requestId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getSignatureRecord>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetSignatureRecordQueryKey(id,requestId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getSignatureRecord>>> = ({ signal }) => getSignatureRecord(id,requestId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined && requestId !== null && requestId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSignatureRecord>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetSignatureRecordQueryResult = NonNullable<Awaited<ReturnType<typeof getSignatureRecord>>>
+export type GetSignatureRecordQueryError = ErrorType<void>
+
+
+/**
+ * @summary Read the signed record of a signature request
+ */
+
+export function useGetSignatureRecord<TData = Awaited<ReturnType<typeof getSignatureRecord>>, TError = ErrorType<void>>(
+ id: string,
+    requestId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getSignatureRecord>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetSignatureRecordQueryOptions(id,requestId,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+export const getSendSignatureRequestUrl = (id: string,
+    requestId: string,) => {
+
+
+
+
+  return `/api/cases/${id}/signature-requests/${requestId}/send`
+}
+
+/**
+ * @summary Email a signing link to the client
+ */
+export const sendSignatureRequest = async (id: string,
+    requestId: string,
+    signatureSendInput?: BodyType<SignatureSendInput>, options?: Parameters<typeof customFetch>[1]): Promise<SignatureSendResult> => {
+
+  return customFetch<SignatureSendResult>(getSendSignatureRequestUrl(id,requestId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(signatureSendInput)
+  }
+);}
+
+
+
+
+
+export const getSendSignatureRequestMutationOptions = <TError extends unknown = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendSignatureRequest>>, TError,{id: string;requestId: string;data?: BodyType<SignatureSendInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof sendSignatureRequest>>, TError,{id: string;requestId: string;data?: BodyType<SignatureSendInput>}, TContext> => {
+
+const mutationKey = ['sendSignatureRequest'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof sendSignatureRequest>>, {id: string;requestId: string;data?: BodyType<SignatureSendInput>}> = (props) => {
+          const {id,requestId,data} = props ?? {};
+
+          return  sendSignatureRequest(id,requestId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SendSignatureRequestMutationResult = NonNullable<Awaited<ReturnType<typeof sendSignatureRequest>>>
+    export type SendSignatureRequestMutationBody = BodyType<SignatureSendInput>
+    export type SendSignatureRequestMutationError = ErrorType<void>
+
+    /**
+ * @summary Email a signing link to the client
+ */
+export const useSendSignatureRequest = <TError extends unknown = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendSignatureRequest>>, TError,{id: string;requestId: string;data?: BodyType<SignatureSendInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof sendSignatureRequest>>,
+        TError,
+        {id: string;requestId: string;data?: BodyType<SignatureSendInput>},
+        TContext
+      > => {
+      return useMutation(getSendSignatureRequestMutationOptions(options));
+    }
+
+
 export const getGetPortalViewUrl = (token: string,) => {
 
 
@@ -3111,6 +3269,81 @@ export function useDownloadPortalDocument<TData = Awaited<ReturnType<typeof down
 }
 
 
+
+
+
+
+
+export const getGetSignatureDocumentUrl = (token: string,) => {
+
+
+
+
+  return `/api/sign/${token}/document`
+}
+
+/**
+ * @summary Read the document attached to a signature request
+ */
+export const getSignatureDocument = async (token: string, options?: Parameters<typeof customFetch>[1]): Promise<DocumentContent> => {
+
+  return customFetch<DocumentContent>(getGetSignatureDocumentUrl(token),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetSignatureDocumentQueryKey = (token: string,) => {
+    return [
+    `/api/sign/${token}/document`
+    ] as const;
+    }
+
+
+export const getGetSignatureDocumentQueryOptions = <TData extends unknown = Awaited<ReturnType<typeof getSignatureDocument>>, TError = ErrorType<void>>(token: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getSignatureDocument>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetSignatureDocumentQueryKey(token);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getSignatureDocument>>> = ({ signal }) => getSignatureDocument(token, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: token !== null && token !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSignatureDocument>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetSignatureDocumentQueryResult = NonNullable<Awaited<ReturnType<typeof getSignatureDocument>>>
+export type GetSignatureDocumentQueryError = ErrorType<void>
+
+
+/**
+ * @summary Read the document attached to a signature request
+ */
+
+export function useGetSignatureDocument<TData = Awaited<ReturnType<typeof getSignatureDocument>>, TError = ErrorType<void>>(
+ token: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getSignatureDocument>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetSignatureDocumentQueryOptions(token,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
 
 
 

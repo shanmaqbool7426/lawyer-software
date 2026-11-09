@@ -801,3 +801,49 @@
   .team-issued-foot { flex-direction: column; align-items: flex-start; }
 }
 
+/* --- Signing page --------------------------------------------------------
+   One screen the client may ever see, often on a phone, at a kitchen table.
+   The document is shown in place — never a filename they have to trust. */
+.sign-head { display: flex; align-items: flex-start; gap: 13px; margin-bottom: 18px; }
+.sign-doc { border: 1px solid hsl(var(--border)); border-radius: 12px; overflow: hidden; margin-bottom: 16px; background: hsl(var(--muted) / .25); }
+.sign-doc-bar { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-bottom: 1px solid hsl(var(--border)); background: hsl(var(--card)); font-size: 11.5px; }
+.sign-doc-name { display: flex; align-items: center; gap: 6px; font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sign-doc-bar .mono { color: hsl(var(--muted-foreground)); }
+.sign-doc-frame { display: block; width: 100%; height: min(520px, 62vh); border: 0; background: #fff; }
+.sign-doc-image { display: block; width: 100%; background: #fff; }
+.sign-terms-label { margin: 2px 0 8px; font: 700 9px var(--app-font-mono); text-transform: uppercase; letter-spacing: .06em; color: hsl(var(--muted-foreground)); }
+.sign-read { margin: 14px 0 2px; align-items: flex-start; }
+.sign-form { margin-top: 10px; }
+.sign-legal { margin-top: 12px; font-size: 10.5px; line-height: 1.65; color: hsl(var(--muted-foreground)); }
+.sign-receipt { text-align: center; padding: 14px 4px 6px; }
+.sign-receipt-img { display: block; max-width: 300px; width: 100%; margin: 16px auto 0; background: #fff; border: 1px solid hsl(var(--border)); border-radius: 10px; }
+.sign-receipt-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(136px, 1fr)); gap: 1px; margin-top: 20px; text-align: left; background: hsl(var(--border)); border: 1px solid hsl(var(--border)); border-radius: 10px; overflow: hidden; }
+.sign-receipt-meta > div { background: hsl(var(--card)); padding: 10px 12px; }
+.sign-receipt-meta span { display: block; font: 700 9px var(--app-font-mono); text-transform: uppercase; letter-spacing: .05em; color: hsl(var(--muted-foreground)); }
+.sign-receipt-meta strong { display: block; margin-top: 5px; font-size: 12px; }
+
+/* --- Signed record on the case file -------------------------------------- */
+.sig-record { margin-top: 12px; padding: 14px; border: 1px solid hsl(var(--border)); border-radius: 12px; background: hsl(var(--muted) / .22); }
+.sig-record-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.sig-record-grid span { display: block; font: 700 9px var(--app-font-mono); text-transform: uppercase; letter-spacing: .05em; color: hsl(var(--muted-foreground)); }
+.sig-record-grid strong { display: block; margin-top: 4px; font-size: 12px; }
+.sig-record-terms { max-height: 190px; overflow: auto; padding: 12px 14px; border: 1px solid hsl(var(--border)); border-radius: 10px; background: hsl(var(--card)); font-size: 12px; line-height: 1.65; white-space: pre-wrap; }
+.sig-record-sign { margin-top: 12px; padding: 12px; border: 1px solid hsl(var(--border)); border-radius: 10px; background: #fff; text-align: center; }
+.sig-record-sign img { max-width: 100%; max-height: 130px; }
+.sig-record-sign .muted { font-size: 10px; }
+.sig-row-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.sig-notice { margin-top: 6px; font-size: 10.5px; color: hsl(var(--muted-foreground)); }
+
+/* A printable copy of the signed record: everything else steps aside, so
+   Ctrl+P or Print gives the office a clean page for the paper file. */
+.print-sheet { display: none; }
+@media print {
+  body * { visibility: hidden; }
+  .print-sheet, .print-sheet * { visibility: visible; }
+  .print-sheet { display: block; position: absolute; left: 0; top: 0; width: 100%; padding: 0 10mm; background: #fff; color: #000; font-size: 12px; line-height: 1.6; }
+  .print-sheet h1 { font-size: 18px; margin: 0 0 2px; }
+  .print-sheet .print-terms { margin: 14px 0; white-space: pre-wrap; }
+  .print-sheet .print-sig { margin-top: 18px; }
+  .print-sheet .print-sig img { max-width: 260px; }
+}
+

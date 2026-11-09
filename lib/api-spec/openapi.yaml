@@ -880,6 +880,31 @@ paths:
         "404":
           description: Case or document not found
   /cases/{id}/signature-requests/{requestId}:
+    get:
+      operationId: getSignatureRecord
+      tags: [signatures]
+      summary: Read the signed record of a signature request
+      description: Includes the drawn signature and the terms that were agreed to, for the office's own file.
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: requestId
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Signature record
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignatureRecord"
+        "404":
+          description: Case or signature request not found
     delete:
       operationId: deleteSignatureRequest
       tags: [signatures]
@@ -900,6 +925,40 @@ paths:
           description: Signature request deleted
         "404":
           description: Case or signature request not found
+  /cases/{id}/signature-requests/{requestId}/send:
+    post:
+      operationId: sendSignatureRequest
+      tags: [signatures]
+      summary: Email a signing link to the client
+      description: Sends the private signing link to the client's email on file. Returns sent=false with a reason (and the link) when mail is not configured or the client has no address, so the office can copy the link instead.
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: requestId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignatureSendInput"
+      responses:
+        "200":
+          description: Send result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignatureSendResult"
+        "404":
+          description: Case or signature request not found
+        "409":
+          description: Request already signed
   /portal/{token}:
     get:
       operationId: getPortalView
@@ -947,6 +1006,27 @@ paths:
                 $ref: "#/components/schemas/DocumentContent"
         "404":
           description: Unknown token or document
+  /sign/{token}/document:
+    get:
+      operationId: getSignatureDocument
+      tags: [signatures]
+      summary: Read the document attached to a signature request
+      description: Public endpoint — the signing token authorizes access, so the client can read what they are signing.
+      parameters:
+        - in: path
+          name: token
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Document content
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentContent"
+        "404":
+          description: Unknown token, or no document attached
   /sign/{token}:
     get:
       operationId: getSignatureRequest
@@ -1652,6 +1732,8 @@ components:
         token: { type: string }
         signerName: { type: ["string", "null"] }
         signedAt: { type: ["string", "null"], format: date-time }
+        sentAt: { type: ["string", "null"], format: date-time }
+        sendCount: { type: number }
         createdAt: { type: string, format: date-time }
     SignatureRequestInput:
       type: object
@@ -1673,7 +1755,10 @@ components:
       properties:
         title: { type: string }
         agreementText: { type: ["string", "null"] }
+        documentId: { type: ["string", "null"] }
         documentName: { type: ["string", "null"] }
+        documentType: { type: ["string", "null"] }
+        documentSize: { type: ["number", "null"] }
         status: { type: string, enum: [pending, signed] }
         caseNumber: { type: number }
         clientName: { type: string }
@@ -1686,4 +1771,36 @@ components:
       properties:
         signerName: { type: string, minLength: 1, maxLength: 120 }
         signatureData: { type: string, minLength: 1, maxLength: 2000000, description: Data URL of the signature image }
+        consentGiven: { type: boolean, description: The client confirmed they read the document or terms before signing }
+    SignatureRecord:
+      type: object
+      required: [id, caseId, title, status, createdAt, clientName, caseNumber]
+      properties:
+        id: { type: string }
+        caseId: { type: string }
+        title: { type: string }
+        status: { type: string, enum: [pending, signed] }
+        agreementText: { type: ["string", "null"] }
+        documentId: { type: ["string", "null"] }
+        documentName: { type: ["string", "null"] }
+        signerName: { type: ["string", "null"] }
+        signatureData: { type: ["string", "null"] }
+        consentGiven: { type: boolean }
+        signedAt: { type: ["string", "null"], format: date-time }
+        sentAt: { type: ["string", "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+        clientName: { type: string }
+        caseNumber: { type: number }
+    SignatureSendInput:
+      type: object
+      properties:
+        email: { type: string, format: email, description: Override the client's email on file }
+    SignatureSendResult:
+      type: object
+      required: [sent, link]
+      properties:
+        sent: { type: boolean }
+        to: { type: ["string", "null"] }
+        reason: { type: ["string", "null"], description: not_configured, no_client_email, send_failed or already_signed }
+        link: { type: string }
 

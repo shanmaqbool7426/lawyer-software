@@ -192,3 +192,52 @@ export function portalLinkEmailHtml(clientName: string, url: string): string {
 </body>
 </html>`;
 }
+
+/** Brand the "a retainer is waiting for your signature" email. */
+export function signatureRequestEmailHtml(payload: {
+  clientName: string;
+  firmName: string;
+  title: string;
+  caseNumber: number;
+  ticketNumber?: string | null;
+  documentName?: string | null;
+  url: string;
+}): string {
+  const escape = (v: string) => v.replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c] as string));
+  const safeUrl = payload.url.replace(/"/g, "%22");
+  const row = (label: string, value: string) => `<tr>
+        <td style="padding:6px 0;font-size:12px;color:#8593a3;white-space:nowrap;vertical-align:top;">${label}</td>
+        <td style="padding:6px 0;font-size:13px;text-align:right;">${escape(value)}</td>
+      </tr>`;
+  const rows = [
+    payload.documentName ? row("Document", payload.documentName) : "",
+    row("Matter", `Case #${payload.caseNumber}`),
+    payload.ticketNumber ? row("Ticket", payload.ticketNumber) : "",
+  ].join("");
+  return `<!doctype html>
+<html>
+<body style="margin:0;padding:0;background:#f1f3f6;">
+  <div style="max-width:560px;margin:0 auto;padding:32px 16px;font-family:Arial,Helvetica,sans-serif;color:#1d2733;">
+    <div style="background:#101826;color:#ffffff;padding:18px 22px;border-radius:10px 10px 0 0;">
+      <span style="font-size:15px;font-weight:700;letter-spacing:.04em;">${escape(payload.firmName)}</span>
+      <span style="font-size:11px;color:#9fb0c3;margin-left:10px;">Ontario traffic law</span>
+    </div>
+    <div style="background:#ffffff;padding:26px 22px;border:1px solid #e2e7ee;border-top:none;border-radius:0 0 10px 10px;">
+      <p style="margin:0 0 6px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#8593a3;">Signature requested</p>
+      <p style="margin:0 0 18px;font-size:14px;line-height:1.55;">Hello ${escape(payload.clientName)},</p>
+      <p style="margin:0 0 18px;font-size:14px;line-height:1.55;"><strong>${escape(payload.title)}</strong> is ready for your review. Please read it and sign online — it takes a minute and needs no printing, scanning or login.</p>
+      <table style="width:100%;border-collapse:collapse;margin:0 0 6px;border-top:1px solid #eef1f5;">
+        ${rows}
+        <tr><td colspan="2" style="border-bottom:1px solid #eef1f5;padding:0;height:6px;"></td></tr>
+      </table>
+      <div style="text-align:center;margin:24px 0 18px;">
+        <a href="${safeUrl}" style="background:#1f6feb;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;padding:12px 26px;border-radius:8px;display:inline-block;">Review and sign</a>
+      </div>
+      <p style="margin:0 0 6px;font-size:12px;color:#5b6b7c;line-height:1.6;">If the button doesn't work, paste this link into your browser:<br><a href="${safeUrl}" style="color:#1f6feb;word-break:break-all;">${safeUrl}</a></p>
+      <p style="margin:18px 0 0;font-size:12px;color:#5b6b7c;line-height:1.6;">This link is personal to you — please don't forward it. Your typed name and drawn signature are recorded with the date and time, and are the legal equivalent of signing on paper.</p>
+    </div>
+    <p style="margin:16px 4px 0;font-size:11px;color:#8593a3;line-height:1.6;">Questions about this agreement? Simply reply to this email or contact ${escape(payload.firmName)} directly.</p>
+  </div>
+</body>
+</html>`;
+}

@@ -74,12 +74,19 @@ import {
   CreateSignatureRequestBody,
   CreateSignatureRequestResponse,
   DeleteSignatureRequestParams,
+  GetSignatureRecordParams,
+  GetSignatureRecordResponse,
+  SendSignatureRequestParams,
+  SendSignatureRequestBody,
+  SendSignatureRequestResponse,
   GetPortalViewParams,
   GetPortalViewResponse,
   DownloadPortalDocumentParams,
   DownloadPortalDocumentResponse,
   GetSignatureRequestParams,
   GetSignatureRequestResponse,
+  GetSignatureDocumentParams,
+  GetSignatureDocumentResponse,
   SignSignatureRequestParams,
   SignSignatureRequestBody,
 } from "@workspace/api-zod";
@@ -112,7 +119,7 @@ import {
 } from "../lib/traffic";
 import { getDefaultOrganization, randomToken } from "../lib/tenancy";
 import { firmDay, utcDayStart } from "../lib/firmTime";
-import { isEmailConfigured, portalLinkEmailHtml, sendEmail } from "../lib/email";
+import { isEmailConfigured, portalLinkEmailHtml, sendEmail, signatureRequestEmailHtml } from "../lib/email";
 import { mirrorCourtDate, removeCourtMirror, refreshCourtMirrorForCase, removeCourtMirrorsForCase } from "../lib/courtSchedule";
 
 const router: IRouter = Router();
@@ -1618,6 +1625,8 @@ function plainSignatureRequest(
     token: string;
     signerName?: string | null;
     signedAt?: Date | null;
+    sentAt?: Date | null;
+    sendCount?: number | null;
     createdAt: Date;
   },
   documentName: string | null,
@@ -1632,6 +1641,8 @@ function plainSignatureRequest(
     token: request.token,
     signerName: request.signerName ?? null,
     signedAt: request.signedAt ?? null,
+    sentAt: request.sentAt ?? null,
+    sendCount: request.sendCount ?? 0,
     createdAt: request.createdAt,
   };
 }
@@ -1733,6 +1744,129 @@ router.delete("/cases/:id/signature-requests/:requestId", async (req, res): Prom
     return;
   }
   res.sendStatus(204);
+});
+
+// The office's own copy of what the client agreed to: the terms, the drawn
+// signature and when it arrived. Kept off the list endpoint so a signed file
+// does not drag a base64 image through every page load.
+router.get("/cases/:id/signature-requests/:requestId", async (req, res): Promise<void> => {
+  const tenantId = tenantOf(res);
+  const parsed = GetSignatureRecordParams.safeParse(req.params);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.message });
+    return;
+  }
+  const caseItem = await CaseModel.findOne({ id: parsed.data.id, tenantId }).lean();
+  if (!caseItem) {
+    res.status(404).json({ error: "Case not found" });
+    return;
+  }
+  const request = await SignatureRequestModel.findOne({
+    id: parsed.data.requestId,
+    caseId: parsed.data.id,
+    tenantId,
+  }).lean();
+  if (!request) {
+    res.status(404).json({ error: "Signature request not found" });
+    return;
+  }
+  const [client, doc] = await Promise.all([
+    ClientModel.findOne({ id: request.clientId, tenantId }).select("fullName").lean(),
+    request.documentId ? DocumentModel.findOne({ id: request.documentId, tenantId }).select("name").lean() : null,
+  ]);
+  res.json(
+    GetSignatureRecordResponse.parse({
+      id: request.id,
+      caseId: request.caseId,
+      title: request.title,
+      status: request.status,
+      agreementText: request.agreementText ?? null,
+      documentId: request.documentId ?? null,
+      documentName: doc?.name ?? null,
+      signerName: request.signerName ?? null,
+      signatureData: request.signatureData ?? null,
+      consentGiven: request.consentGiven ?? false,
+      signedAt: request.signedAt ?? null,
+      sentAt: request.sentAt ?? null,
+      createdAt: request.createdAt,
+      clientName: client?.fullName ?? "Unknown",
+      caseNumber: caseItem.caseNumber,
+    }),
+  );
+});
+
+// "Send the retainer" is the step the office actually performs, so it lives
+// here rather than being a copy-link chore. When mail is not set up the answer
+// still carries the link, and the screen falls back to copying it.
+router.post("/cases/:id/signature-requests/:requestId/send", async (req, res): Promise<void> => {
+  const tenantId = tenantOf(res);
+  const params = SendSignatureRequestParams.safeParse(req.params);
+  const parsed = SendSignatureRequestBody.safeParse(req.body ?? {});
+  if (!params.success) {
+    res.status(400).json({ error: params.error.message });
+    return;
+  }
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.message });
+    return;
+  }
+  const caseItem = await CaseModel.findOne({ id: params.data.id, tenantId }).lean();
+  if (!caseItem) {
+    res.status(404).json({ error: "Case not found" });
+    return;
+  }
+  const request = await SignatureRequestModel.findOne({
+    id: params.data.requestId,
+    caseId: params.data.id,
+    tenantId,
+  }).lean();
+  if (!request) {
+    res.status(404).json({ error: "Signature request not found" });
+    return;
+  }
+  if (request.status === "signed") {
+    res.status(409).json({ error: "This request is already signed" });
+    return;
+  }
+  const host = req.get("host") ?? "localhost";
+  const proto = (req.get("x-forwarded-proto") ?? req.protocol ?? "http").split(",")[0].trim();
+  const link = `${proto}://${host}/sign/${request.token}`;
+  const client = await ClientModel.findOne({ id: request.clientId, tenantId }).select("fullName email").lean();
+  const to = parsed.data.email?.trim() || client?.email || "";
+  if (!to) {
+    res.json(SendSignatureRequestResponse.parse({ sent: false, to: null, reason: "no_client_email", link }));
+    return;
+  }
+  if (!isEmailConfigured()) {
+    res.json(SendSignatureRequestResponse.parse({ sent: false, to, reason: "not_configured", link }));
+    return;
+  }
+  const [org, doc] = await Promise.all([
+    OrganizationModel.findOne({ id: tenantId }).select("name").lean(),
+    request.documentId ? DocumentModel.findOne({ id: request.documentId, tenantId }).select("name").lean() : null,
+  ]);
+  const firmName = org?.name || "Our office";
+  const result = await sendEmail({
+    to,
+    subject: `${request.title} — signature requested`,
+    text: `Hello ${client?.fullName ?? "there"},\n\n${firmName} has prepared "${request.title}" for case #${caseItem.caseNumber} and needs your signature.\n\nOpen your private signing page:\n${link}\n\nThis link is personal to you — please don't forward it.`,
+    html: signatureRequestEmailHtml({
+      clientName: client?.fullName ?? "there",
+      firmName,
+      title: request.title,
+      caseNumber: caseItem.caseNumber,
+      ticketNumber: caseItem.ticketNumber ?? null,
+      documentName: doc?.name ?? null,
+      url: link,
+    }),
+  });
+  if (!result.ok) {
+    res.json(SendSignatureRequestResponse.parse({ sent: false, to, reason: "send_failed", link }));
+    return;
+  }
+  await SignatureRequestModel.updateOne({ id: request.id }, { $set: { sentAt: new Date() }, $inc: { sendCount: 1 } });
+  await createAuditNote(tenantId, caseItem.id, `Signature link emailed to ${to} — "${request.title}".`);
+  res.json(SendSignatureRequestResponse.parse({ sent: true, to, reason: null, link }));
 });
 
 // --- Public routes (token-authenticated) --------------------------------------
@@ -2018,22 +2152,54 @@ publicRouter.get("/sign/:token", async (req, res): Promise<void> => {
     CaseModel.findOne({ id: request.caseId }).lean(),
     ClientModel.findOne({ id: request.clientId }).lean(),
   ]);
-  let documentName: string | null = null;
-  if (request.documentId) {
-    const doc = await DocumentModel.findOne({ id: request.documentId }).select("name").lean();
-    documentName = doc?.name ?? null;
-  }
+  const doc = request.documentId
+    ? await DocumentModel.findOne({ id: request.documentId }).select("name type size").lean()
+    : null;
   res.json(
     GetSignatureRequestResponse.parse({
       title: request.title,
       agreementText: request.agreementText ?? null,
-      documentName,
+      documentId: request.documentId ?? null,
+      documentName: doc?.name ?? null,
+      documentType: doc?.type ?? null,
+      documentSize: doc?.size ?? null,
       status: request.status,
       caseNumber: caseItem?.caseNumber ?? 0,
       clientName: client?.fullName ?? "Unknown",
       signerName: request.signerName ?? null,
       signedAt: request.signedAt ?? null,
       createdAt: request.createdAt,
+    }),
+  );
+});
+
+// Serving the retainer under the signing token is what makes the page honest:
+// the client can read the document they are about to sign, not just its name.
+publicRouter.get("/sign/:token/document", async (req, res): Promise<void> => {
+  const parsed = GetSignatureDocumentParams.safeParse(req.params);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.message });
+    return;
+  }
+  const request = await SignatureRequestModel.findOne({ token: parsed.data.token }).lean();
+  if (!request || !request.documentId) {
+    res.status(404).json({ error: "No document attached to this request" });
+    return;
+  }
+  const doc = await DocumentModel.findOne({ id: request.documentId, tenantId: request.tenantId }).lean();
+  if (!doc) {
+    res.status(404).json({ error: "Document not found" });
+    return;
+  }
+  res.json(
+    GetSignatureDocumentResponse.parse({
+      id: doc.id,
+      caseId: doc.caseId,
+      name: doc.name,
+      type: doc.type ?? null,
+      size: doc.size,
+      uploadedAt: doc.uploadedAt,
+      dataUrl: doc.dataUrl,
     }),
   );
 });
@@ -2065,6 +2231,7 @@ publicRouter.post("/sign/:token", async (req, res): Promise<void> => {
         status: "signed",
         signerName: parsed.data.signerName,
         signatureData: parsed.data.signatureData,
+        consentGiven: parsed.data.consentGiven ?? false,
         signedAt: new Date(),
       },
     },

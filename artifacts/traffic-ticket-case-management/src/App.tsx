@@ -23,7 +23,7 @@ import {
   getDocument, getGetCaseQueryKey, getGetClientQueryKey, getGetDashboardQueryKey, getGetNotificationsQueryKey,
   getGetReportsAnalyticsQueryKey, getGetReportCollectionsQueryKey, getGetReportsSummaryQueryKey, getListCasesQueryKey, getListCaseDocumentsQueryKey, getListClientsQueryKey,
   getListSignatureRequestsQueryKey, getListTrustEntriesQueryKey, getListWorkspacesQueryKey, getExportReportQueryKey,
-  getPortalView, getSignatureRequest, signSignatureRequest, downloadPortalDocument, setWorkspaceId,
+  getGetSignatureRecordQueryKey, getPortalView, getSignatureDocument, getSignatureRequest, signSignatureRequest, downloadPortalDocument, setWorkspaceId,
   useCommitImport, useCreateCase, useCreateClient, useCreateCourtDate, useCreateDocument, useCreateNote,
   useCreatePayment, useCreatePortalLink, useCreateSignatureRequest, useCreateTrustEntry, useCreateWorkspace,
   useDeleteCase, useDeleteCaseNote, useDeleteClient, useDeleteCourtDate, useDeleteDocument, useDeleteSignatureRequest,
@@ -31,8 +31,9 @@ import {
   useGetNotifications, useGetReportsAnalytics, useGetReportCollections, useGetReportsSummary, useHealthCheck, useListCases, useListCaseDocuments, useListClients,
   useListSignatureRequests, useListTrustEntries, useListWorkspaces, usePreviewImport, useRegenerateCalendarFeed,
   useRevokePortalLink, useRecordClientConflictCheck, useSendPortalEmail, useRefundCasePayment, useUpdateCase, useUpdateCaseNote, useUpdateClient, useVoidCasePayment,
+  useGetSignatureRecord, useSendSignatureRequest,
 } from '@workspace/api-client-react';
-import type { Case, CaseDetail, Client, Payment } from '@workspace/api-client-react';
+import type { Case, CaseDetail, Client, Payment, SignatureRecord } from '@workspace/api-client-react';
 import { setAuthTokenGetter } from '@workspace/api-client-react';
 import { Link, Redirect, Route, Router as WouterRouter, Switch, useLocation, useParams } from 'wouter';
 
@@ -136,6 +137,15 @@ const timeLabel = (value?: string | null) => {
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return '';
   return new Intl.DateTimeFormat('en-CA', { hour: 'numeric', minute: '2-digit', timeZone: firmTimeZone }).format(d);
+};
+// A signature is a moment, not a day. "Signed Nov 9" is not a record; the
+// office clock is, and it is the same clock the client sees on the receipt.
+const signatureStamp = (value?: string | null) => {
+  if (!value) return '—';
+  const day = fmtDate(value, { month: 'short', day: 'numeric', year: 'numeric' });
+  if (!day) return '—';
+  const time = timeLabel(value);
+  return `${day}${time ? `, ${time}` : ''}`;
 };
 // Day-only values travel as ISO strings; compare them as calendar days.
 const isoDay = (value?: string | null) => {
@@ -1441,9 +1451,18 @@ function CaseDetailPage() {
   const sigQuery = useListSignatureRequests(id, { query: { queryKey: getListSignatureRequestsQueryKey(id) } });
   const sigCreate = useCreateSignatureRequest();
   const sigDelete = useDeleteSignatureRequest();
+  const sigSend = useSendSignatureRequest();
   const [sigForm, setSigForm] = useState({ title: '', documentId: '', agreementText: '' });
   const [copiedSig, setCopiedSig] = useState('');
+  const [sigNotice, setSigNotice] = useState<Record<string, string>>({});
+  const sigFormRef = useRef<HTMLDivElement>(null);
+  const [openRecordId, setOpenRecordId] = useState('');
+  const [printRecord, setPrintRecord] = useState<SignatureRecord | null>(null);
+  const [printSeq, setPrintSeq] = useState(0);
   const signatureRequests = sigQuery.data?.data ?? [];
+  const recordQuery = useGetSignatureRecord(id, openRecordId, {
+    query: { queryKey: getGetSignatureRecordQueryKey(id, openRecordId), enabled: !!openRecordId },
+  });
   const addSignatureRequest = () => {
     if (!sigForm.title.trim()) return;
     sigCreate.mutate(
@@ -1466,6 +1485,51 @@ function CaseDetailPage() {
       setTimeout(() => setCopiedSig(''), 1800);
     }
   };
+  // Sending is the step that makes this a retainer rather than a note to self.
+  // Every failure still leaves the office holding the link, so it degrades to
+  // copy-paste instead of a dead end.
+  const sendSignature = (requestId: string) => {
+    sigSend.mutate(
+      { id, requestId },
+      {
+        onSuccess: (result) => {
+          const notice = result.sent
+            ? `Emailed to ${result.to ?? 'the client'}.`
+            : result.reason === 'not_configured'
+              ? 'Email is not set up on this server — copy the link instead.'
+              : result.reason === 'no_client_email'
+                ? 'This client has no email on file — copy the link instead.'
+                : 'The email did not send — copy the link instead.';
+          setSigNotice((current) => ({ ...current, [requestId]: notice }));
+          queryClient.invalidateQueries({ queryKey: getListSignatureRequestsQueryKey(id) });
+        },
+        onError: () => setSigNotice((current) => ({ ...current, [requestId]: 'The email could not be sent — copy the link instead.' })),
+      },
+    );
+  };
+  // A retainer is 90% boilerplate. Filling it from the file means the office
+  // edits a fee line instead of retyping the whole agreement for every client.
+  const useRetainerTemplate = () => {
+    const fee = item?.totalFee ? { total: money(item.totalFee), retainer: item.retainerAmount ? money(item.retainerAmount) : '' } : null;
+    const terms = [
+      `I retain this office to act for me on the ticket described on this file (case #${item?.caseNumber ?? ''}${item?.ticketNumber ? `, ticket ${item.ticketNumber}` : ''}).`,
+      fee
+        ? `Fee: ${fee.total}${fee.retainer ? `, with ${fee.retainer} payable on signing and the balance within 30 days` : ', payable within 30 days'}.`
+        : '',
+      'Court costs, disbursements and any attendance outside this scope are extra and will be quoted before they are incurred.',
+      'I understand that no particular outcome is guaranteed, that I must tell the office at once if my contact details change, and that I may end this retainer in writing at any time.',
+    ].filter(Boolean).join('\n\n');
+    setSigForm({ title: 'Retainer agreement', documentId: '', agreementText: terms });
+    setSigNotice((current) => ({ ...current, __template: 'Terms filled from this file — check the fee line, then create the link.' }));
+    setTimeout(() => sigFormRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60);
+  };
+  // The sheet stays mounted (hidden on screen) so a reprint is one click and
+  // the print dialog never opens twice for the same click.
+  useEffect(() => {
+    if (!printSeq) return;
+    const timer = setTimeout(() => window.print(), 150);
+    return () => clearTimeout(timer);
+  }, [printSeq]);
 
   const courtDates = useMemo(
     () => [...(item?.courtDates || [])].sort((a, b) => String(a.date).localeCompare(String(b.date))),
@@ -1721,6 +1785,108 @@ function CaseDetailPage() {
         </div>
       </section>
 
+      {/* ── RETAINER & SIGNATURES ── */}
+      <section className="card detail-card" data-testid="section-signatures">
+        <div className="section-head">
+          <div><div className="section-title">Retainer &amp; signatures</div><div className="section-kicker">Attach the document, email the client a private link, and keep the signed copy on the file.</div></div>
+          <button className="button button-ghost" data-testid="button-retainer-template" style={{ minHeight: 30, padding: '0 10px', whiteSpace: 'nowrap', flexShrink: 0 }} onClick={useRetainerTemplate} title="Fill the terms from this file's fee and ticket"><FileText size={13} /> Retainer template</button>
+        </div>
+        {sigQuery.isLoading ? <LoadingState rows={2} /> : signatureRequests.length ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {signatureRequests.map((request) => {
+              const isOpen = openRecordId === request.id;
+              const rowRecord = isOpen ? recordQuery.data : undefined;
+              return (
+                <div key={request.id}>
+                  <div className="sig-row" data-testid={`row-signature-${request.id}`}>
+                    <div className="sig-icon"><PenLine size={14} /></div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 700, fontSize: 13 }}>{request.title}</div>
+                      <div className="muted" style={{ fontSize: 10, marginTop: 3 }}>
+                        {request.documentName ? `Document · ${request.documentName}` : 'Written agreement'}
+                        {request.status === 'signed' && request.signerName
+                          ? ` · signed by ${request.signerName} ${signatureStamp(request.signedAt)}`
+                          : request.sendCount
+                            ? ` · emailed ${signatureStamp(request.sentAt)}${request.sendCount > 1 ? ` · ${request.sendCount} sends` : ''}`
+                            : ' · not sent yet'}
+                      </div>
+                    </div>
+                    <div className="sig-row-actions">
+                      <span className={`pill pill-${request.status}`} data-testid={`status-signature-${request.id}`}>{request.status}</span>
+                      {request.status === 'pending' && (
+                        <>
+                          <button className="button button-accent" data-testid={`button-email-sign-${request.id}`} style={{ minHeight: 28, padding: '0 10px' }} onClick={() => sendSignature(request.id)} disabled={sigSend.isPending} title="Email the signing link to the client">
+                            {sigSend.isPending ? <Loader2 className="animate-spin" size={13} /> : <Mail size={13} />} Email
+                          </button>
+                          <button className="button button-ghost" data-testid={`button-copy-sign-${request.id}`} style={{ minHeight: 28, padding: '0 8px' }} title="Copy signing link" onClick={() => copySignLink(request.token)}>
+                            {copiedSig === request.token ? <Check size={13} /> : <Copy size={13} />}
+                          </button>
+                        </>
+                      )}
+                      <button className="button button-ghost" data-testid={`button-view-sign-${request.id}`} style={{ minHeight: 28, padding: '0 8px' }} title="View the signed record" onClick={() => setOpenRecordId(isOpen ? '' : request.id)}>
+                        <Eye size={13} />
+                      </button>
+                      <button className="button button-danger" data-testid={`button-delete-sign-${request.id}`} style={{ minHeight: 28, padding: '0 8px' }} onClick={() => deleteSignatureRequest(request.id)}><Trash2 size={13} /></button>
+                    </div>
+                  </div>
+                  {sigNotice[request.id] && <div className="sig-notice" data-testid={`notice-signature-${request.id}`}>{sigNotice[request.id]}</div>}
+                  {isOpen && (
+                    <div className="sig-record" data-testid={`record-signature-${request.id}`}>
+                      {recordQuery.isLoading ? <LoadingState rows={2} /> : rowRecord ? (
+                        <>
+                          <div className="sig-record-grid">
+                            <div><span>Signer</span><strong>{rowRecord.signerName || rowRecord.clientName}</strong></div>
+                            <div><span>{rowRecord.status === 'signed' ? 'Signed' : 'Status'}</span><strong>{rowRecord.status === 'signed' ? signatureStamp(rowRecord.signedAt) : 'Not signed yet'}</strong></div>
+                            <div><span>Link sent</span><strong>{rowRecord.sentAt ? signatureStamp(rowRecord.sentAt) : 'Not emailed'}</strong></div>
+                            <div><span>Terms read</span><strong>{rowRecord.consentGiven ? 'Confirmed by client' : 'Not confirmed'}</strong></div>
+                            <div><span>Document</span><strong>{rowRecord.documentName || 'Written agreement'}</strong></div>
+                            <div><span>Method</span><strong>Electronic signature</strong></div>
+                          </div>
+                          {rowRecord.agreementText && <div className="sig-record-terms">{rowRecord.agreementText}</div>}
+                          {rowRecord.signatureData && (
+                            <div className="sig-record-sign">
+                              <img src={rowRecord.signatureData} alt={`Signature of ${rowRecord.signerName || rowRecord.clientName}`} data-testid={`image-signature-${request.id}`} />
+                              <div className="muted" style={{ marginTop: 6 }}>{rowRecord.signerName || rowRecord.clientName} · {signatureStamp(rowRecord.signedAt)}</div>
+                            </div>
+                          )}
+                          <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+                            {rowRecord.status === 'signed' && <button className="button button-ghost" data-testid={`button-print-sign-${request.id}`} onClick={() => { setPrintRecord(rowRecord); setPrintSeq((n) => n + 1); }}><Download size={13} /> Print signed copy</button>}
+                            <button className="button button-ghost" onClick={() => setOpenRecordId('')}>Close</button>
+                          </div>
+                        </>
+                      ) : <div className="muted" style={{ fontSize: 12 }}>That record could not be loaded.</div>}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : <div className="muted" style={{ fontSize: 12, padding: '6px 0' }}>No retainer on this file yet. Pick the document below, or start from the retainer template.</div>}
+        <div className="mini-form" ref={sigFormRef}>
+          <div className="form-grid">
+            <div className="form-field">
+              <label className="form-label">Title</label>
+              <input className="field" data-testid="input-sign-title" value={sigForm.title} onChange={(e) => setSigForm({ ...sigForm, title: e.target.value })} placeholder="Retainer agreement" />
+            </div>
+            <div className="form-field">
+              <label className="form-label">Attach document <span className="muted">(optional)</span></label>
+              <select className="select" data-testid="select-sign-document" value={sigForm.documentId} onChange={(e) => setSigForm({ ...sigForm, documentId: e.target.value })}>
+                <option value="">None — written agreement</option>
+                {docs.map((doc) => <option key={doc.id} value={doc.id}>{doc.name}</option>)}
+              </select>
+            </div>
+            <div className="form-field full">
+              <label className="form-label">Agreement text <span className="muted">(shown instead of a document)</span></label>
+              <textarea className="textarea" data-testid="input-sign-agreement" style={{ minHeight: 96 }} value={sigForm.agreementText} onChange={(e) => setSigForm({ ...sigForm, agreementText: e.target.value })} placeholder="I, the client, retain Docketline to represent me on this matter…" />
+            </div>
+          </div>
+          {sigNotice.__template && <div className="sig-notice" data-testid="notice-retainer-template" style={{ marginTop: 10 }}>{sigNotice.__template}</div>}
+          <button className="button button-primary" data-testid="button-add-signature" disabled={sigCreate.isPending || !sigForm.title.trim() || (!sigForm.documentId && !sigForm.agreementText.trim())} onClick={addSignatureRequest}>{sigCreate.isPending ? <Loader2 className="animate-spin" size={15} /> : <PenLine size={15} />} Create signing link</button>
+          {sigCreate.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }}>Signature request was not created.</div>}
+          <div className="sig-notice" style={{ marginTop: 8 }}>The client opens a private link, reads the document in place, ticks that they have read it, and signs with their finger or mouse. Nothing is emailed until you press Email.</div>
+        </div>
+      </section>
+
       {/* ── TRUST LEDGER ── */}
       <section className="card detail-card" data-testid="section-trust">
         <div className="section-head">
@@ -1784,63 +1950,24 @@ function CaseDetailPage() {
         <CaseExpensesPanel caseId={id} />
       </section>
 
-      {/* ── SIGNATURE REQUESTS ── */}
-      <section className="card detail-card" data-testid="section-signatures">
-        <div className="section-head">
-          <div><div className="section-title">Signature requests</div><div className="section-kicker">Send a document or agreement for the client to sign online.</div></div>
-          <PenLine size={18} className="muted" />
-        </div>
-        {sigQuery.isLoading ? <LoadingState rows={2} /> : signatureRequests.length ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {signatureRequests.map((request) => (
-              <div className="sig-row" key={request.id} data-testid={`row-signature-${request.id}`}>
-                <div className="sig-icon"><PenLine size={14} /></div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontWeight: 700, fontSize: 13 }}>{request.title}</div>
-                  <div className="muted" style={{ fontSize: 10, marginTop: 3 }}>
-                    {request.documentName ? `Document · ${request.documentName}` : 'Written agreement'}
-                    {request.status === 'signed' && request.signerName ? ` · signed by ${request.signerName} ${compactDate(request.signedAt)}` : ` · sent ${compactDate(request.createdAt)}`}
-                  </div>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span className={`pill pill-${request.status}`} data-testid={`status-signature-${request.id}`}>{request.status}</span>
-                  {request.status === 'pending' && (
-                    <button className="button button-ghost" data-testid={`button-copy-sign-${request.id}`} style={{ minHeight: 28, padding: '0 8px' }} title="Copy signing link" onClick={() => copySignLink(request.token)}>
-                      {copiedSig === request.token ? <Check size={13} /> : <Copy size={13} />}
-                    </button>
-                  )}
-                  <button className="button button-danger" data-testid={`button-delete-sign-${request.id}`} style={{ minHeight: 28, padding: '0 8px' }} onClick={() => deleteSignatureRequest(request.id)}><Trash2 size={13} /></button>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : <div className="muted" style={{ fontSize: 12, padding: '6px 0' }}>No signature requests on this file yet.</div>}
-        <div className="mini-form">
-          <div className="form-grid">
-            <div className="form-field">
-              <label className="form-label">Title</label>
-              <input className="field" data-testid="input-sign-title" value={sigForm.title} onChange={(e) => setSigForm({ ...sigForm, title: e.target.value })} placeholder="Retainer agreement" />
-            </div>
-            <div className="form-field">
-              <label className="form-label">Attach document <span className="muted">(optional)</span></label>
-              <select className="select" data-testid="select-sign-document" value={sigForm.documentId} onChange={(e) => setSigForm({ ...sigForm, documentId: e.target.value })}>
-                <option value="">None — written agreement</option>
-                {docs.map((doc) => <option key={doc.id} value={doc.id}>{doc.name}</option>)}
-              </select>
-            </div>
-            <div className="form-field full">
-              <label className="form-label">Agreement text <span className="muted">(shown instead of a document)</span></label>
-              <textarea className="textarea" data-testid="input-sign-agreement" style={{ minHeight: 70 }} value={sigForm.agreementText} onChange={(e) => setSigForm({ ...sigForm, agreementText: e.target.value })} placeholder="I, the client, retain Docketline to represent me on this matter…" />
-            </div>
-          </div>
-          <button className="button button-primary" data-testid="button-add-signature" disabled={sigCreate.isPending || !sigForm.title.trim() || (!sigForm.documentId && !sigForm.agreementText.trim())} onClick={addSignatureRequest}>{sigCreate.isPending ? <Loader2 className="animate-spin" size={15} /> : <PenLine size={15} />} Request signature</button>
-          {sigCreate.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }}>Signature request was not created.</div>}
-        </div>
-      </section>
-
       <section className="card detail-card"><div className="section-head"><div><div className="section-title">Activity timeline</div><div className="section-kicker">Notes, payments, and appearances in one thread.</div></div><Activity size={18} className="muted" /></div>{timeline.length ? <div className="timeline">{timeline.map((entry) => <div className="timeline-item" key={entry.key}><div className="timeline-dot" /><div className="timeline-date">{dateLabel(entry.date)}</div><div className="timeline-title">{entry.title}{entry.kind === 'note' && entry.clientVisible ? <span className="pill pill-shared" style={{ marginLeft: 6 }}>CLIENT</span> : null}{entry.payment?.isVoided ? <span className="pill pill-void" style={{ marginLeft: 6 }}>VOID</span> : entry.payment?.isRefund ? <span className="pill pill-refund" style={{ marginLeft: 6 }}>REFUND</span> : null}{entry.payment && !entry.payment.isVoided && !entry.payment.isRefund ? <span className="pill pill-default" style={{ marginLeft: 6 }}>{entry.payment.allocationType}</span> : null}</div><div className="timeline-copy">{entry.copy}</div>{entry.kind === 'note' ? <div style={{ display: 'flex', gap: 6, marginTop: 7 }}><button className="button button-ghost" style={{ minHeight: 24, padding: '0 8px', fontSize: 11 }} data-testid={`button-edit-note-${entry.noteId}`} onClick={() => editNote(entry.noteId, entry.text)}><PenLine size={12} /> Edit</button><button className="button button-danger" style={{ minHeight: 24, padding: '0 8px' }} data-testid={`button-delete-note-${entry.noteId}`} onClick={() => deleteNote(entry.noteId)}><Trash2 size={12} /></button></div> : null}{entry.kind === 'payment' && entry.payment && !entry.payment.isVoided && !entry.payment.isRefund ? <div style={{ display: 'flex', gap: 6, marginTop: 7 }}><button className="button button-ghost" style={{ minHeight: 24, padding: '0 8px', fontSize: 11 }} data-testid={`button-void-payment-${entry.payment.id}`} onClick={() => voidPay(entry.payment!.id, entry.payment!.amount)}><X size={12} /> Void</button><button className="button button-ghost" style={{ minHeight: 24, padding: '0 8px', fontSize: 11 }} data-testid={`button-refund-payment-${entry.payment.id}`} onClick={() => refundPay(entry.payment!.id, entry.payment!.amount)}><Receipt size={12} /> Refund</button></div> : null}</div>)}</div> : <EmptyState title="No activity yet" copy="Add the first note or payment to start the case history." />}</section></div>
       <div className="stack"><section className="card detail-card"><div className="section-title">Record a payment</div><div className="section-kicker">Amount, method and who received it are required — a receipt number is issued automatically.</div><div className="mini-form"><div className="form-field"><label className="form-label">Amount (CAD)</label><input className="field" type="number" min="0.01" data-testid="input-payment-amount" value={paymentForm.amount} onChange={(e) => setPaymentForm({ ...paymentForm, amount: e.target.value })} placeholder="250" /></div><div className="form-grid" style={{ marginTop: 12 }}><div className="form-field"><label className="form-label">Date</label><input className="field" type="date" data-testid="input-payment-date" value={paymentForm.date} onChange={(e) => setPaymentForm({ ...paymentForm, date: e.target.value })} /></div><div className="form-field"><label className="form-label">Method</label><select className="select" data-testid="select-payment-method" value={paymentForm.method} onChange={(e) => setPaymentForm({ ...paymentForm, method: e.target.value })}><option>E-transfer</option><option>Cash</option><option>Card</option><option>Cheque</option><option>Money order</option><option>Wire</option><option>Other</option></select></div></div><div className="form-grid" style={{ marginTop: 12 }}><div className="form-field"><label className="form-label">Allocation</label><select className="select" data-testid="select-payment-allocation" value={paymentForm.allocationType} onChange={(e) => setPaymentForm({ ...paymentForm, allocationType: e.target.value })}><option>Installment</option><option>Retainer</option><option>Final Payment</option><option>Disbursement</option><option>General</option></select></div><div className="form-field"><label className="form-label">Received by <span className="muted">(required)</span></label><input className="field" data-testid="input-payment-received-by" value={paymentForm.receivedBy} onChange={(e) => setPaymentForm({ ...paymentForm, receivedBy: e.target.value })} placeholder="Who handled the money?" /><div className="muted" style={{ fontSize: 10, marginTop: 5 }}>Printed on the receipt and counted in the day book.</div></div></div><input className="field" style={{ marginTop: 12 }} data-testid="input-payment-reference" value={paymentForm.reference} onChange={(e) => setPaymentForm({ ...paymentForm, reference: e.target.value })} placeholder="Reference / transaction no. (optional)" /><input className="field" style={{ marginTop: 12 }} data-testid="input-payment-note" value={paymentForm.note} onChange={(e) => setPaymentForm({ ...paymentForm, note: e.target.value })} placeholder="Optional note" /><button className="button button-primary" data-testid="button-record-payment" disabled={payment.isPending || !paymentForm.amount || !paymentForm.receivedBy.trim()} onClick={addPayment}>{payment.isPending ? <Loader2 className="animate-spin" size={15} /> : <Plus size={15} />} Record payment</button>{payment.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }} data-testid="error-record-payment">{apiErrorText(payment.error, 'Payment was not recorded.')}</div>}{!payment.isError && lastReceipt && <div style={{ color: 'hsl(var(--chart-2))', fontSize: 11, marginTop: 8 }} data-testid="text-payment-receipt">Receipt {lastReceipt} issued.</div>}</div></section><section className="card detail-card"><div className="section-title">Add a note</div><div className="section-kicker">Leave a clear breadcrumb for future you.</div><div className="mini-form"><textarea className="textarea" data-testid="input-case-note" value={noteText} onChange={(e) => setNoteText(e.target.value)} placeholder="e.g. Client sent disclosure by email…" /><label className="check-row" data-testid="label-note-client-visible"><input type="checkbox" data-testid="checkbox-note-client-visible" checked={noteVisible} onChange={(e) => setNoteVisible(e.target.checked)} /><span>Share with client — appears on their portal page</span></label><button className="button button-primary" data-testid="button-add-note" disabled={note.isPending || !noteText.trim()} onClick={addNote}>{note.isPending ? <Loader2 className="animate-spin" size={15} /> : <NotebookPen size={15} />} Add note</button>{note.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }}>Note was not added.</div>}</div></section></div>
     </div>
+    {/* The paper copy the office prints for a physical file. Hidden on screen
+        and the only thing left visible when the print dialog opens. */}
+    {printRecord && (
+      <div className="print-sheet" aria-hidden="true">
+        <h1>{printRecord.title}</h1>
+        <div>Docketline · Case #{printRecord.caseNumber} · {printRecord.clientName}</div>
+        {printRecord.documentName && <div>Document: {printRecord.documentName}</div>}
+        <div className="print-terms">{printRecord.agreementText || 'The client signed the document attached to this file.'}</div>
+        <div className="print-sig">
+          {printRecord.signatureData && <img src={printRecord.signatureData} alt={`Signature of ${printRecord.signerName || printRecord.clientName}`} />}
+          <div style={{ borderTop: '1px solid #000', width: 300, marginTop: 8, paddingTop: 5 }}>{printRecord.signerName || printRecord.clientName}</div>
+          <div>Signed {signatureStamp(printRecord.signedAt)} · electronic signature{printRecord.consentGiven ? ' · terms read and confirmed' : ''}</div>
+        </div>
+      </div>
+    )}
   </>;
 }
 
@@ -2886,6 +3013,8 @@ function SignPage() {
   const { token = '' } = useParams<{ token: string }>();
   const [signerName, setSignerName] = useState('');
   const [signature, setSignature] = useState<string | null>(null);
+  const [readConfirmed, setReadConfirmed] = useState(false);
+  const [padKey, setPadKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const view = useQuery({
@@ -2894,12 +3023,41 @@ function SignPage() {
     retry: false,
     staleTime: 30000,
   });
+  const data = view.data;
+  const docQuery = useQuery({
+    queryKey: ['sign-doc', token],
+    queryFn: () => getSignatureDocument(token),
+    enabled: !!data?.documentId,
+    retry: false,
+    staleTime: 60000,
+  });
+  // Chrome will not render a PDF straight from a data: URL, so hand it a blob.
+  const [docUrl, setDocUrl] = useState('');
+  useEffect(() => {
+    const dataUrl = docQuery.data?.dataUrl;
+    if (!dataUrl) return;
+    let cancelled = false;
+    let objectUrl = '';
+    fetch(dataUrl)
+      .then((response) => response.blob())
+      .then((blob) => {
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(blob);
+        setDocUrl(objectUrl);
+      })
+      .catch(() => setDocUrl(''));
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [docQuery.data?.dataUrl]);
   const sign = async () => {
-    if (!signerName.trim() || !signature) return;
+    const ink = signature;
+    if (!signerName.trim() || !ink || !readConfirmed) return;
     setSubmitting(true);
     setError('');
     try {
-      await signSignatureRequest(token, { signerName: signerName.trim(), signatureData: signature });
+      await signSignatureRequest(token, { signerName: signerName.trim(), signatureData: ink, consentGiven: readConfirmed });
       view.refetch();
     } catch (err: any) {
       setError(err?.status === 409 ? 'This document has already been signed.' : 'The signature could not be saved. Please try again.');
@@ -2908,46 +3066,85 @@ function SignPage() {
     }
   };
   if (view.isLoading) return <PublicShell><div className="portal-card"><LoadingState rows={4} /></div></PublicShell>;
-  if (view.isError || !view.data) return <PublicShell><div className="portal-card"><EmptyState title="This signing link is no longer active" copy="Ask your paralegal for a fresh signing link." /></div></PublicShell>;
-  const data = view.data;
+  if (view.isError || !data) return <PublicShell><div className="portal-card"><EmptyState title="This signing link is no longer active" copy="Ask your paralegal for a fresh signing link." /></div></PublicShell>;
+  const isPdf = /pdf/i.test(data.documentType || '') || /\.pdf$/i.test(data.documentName || '');
+  const signer = data.signerName || signerName;
   return (
     <PublicShell>
       <div className="portal-card" data-testid="section-sign-view">
-        <div className="portal-head">
-          <div>
+        <div className="sign-head">
+          <div className="brand-mark" style={{ width: 42, height: 42, fontSize: 13, flexShrink: 0 }}>TT</div>
+          <div style={{ minWidth: 0 }}>
             <div className="eyebrow">Signature request</div>
             <h1 className="portal-title">{data.title}</h1>
-            <p className="portal-sub">Case #{data.caseNumber} · {data.clientName}{data.documentName ? ` · Document: ${data.documentName}` : ''}</p>
+            <p className="portal-sub" style={{ margin: 0 }}>Case #{data.caseNumber} · {data.clientName}</p>
           </div>
-          <div className="brand-mark" style={{ width: 40, height: 40, fontSize: 13 }}>TT</div>
         </div>
         {data.status === 'signed' ? (
-          <div className="portal-signed" data-testid="status-sign-complete">
+          <div className="sign-receipt" data-testid="status-sign-complete">
             <div className="portal-signed-icon"><Check size={22} /></div>
-            <h3>Signed{data.signerName ? ` by ${data.signerName}` : ''}</h3>
-            <p>This document was signed on {dateLabel(data.signedAt)}. Your paralegal has been notified on the case file.</p>
+            <h3 style={{ margin: '14px 0 6px', fontSize: 19 }}>Signed{signer ? ` by ${signer}` : ''}</h3>
+            <p className="portal-sub" style={{ margin: '0 auto', maxWidth: '44ch' }}>Recorded {signatureStamp(data.signedAt)} — the office has been notified and this file is being processed.</p>
+            {signature && <img className="sign-receipt-img" src={signature} alt="Your signature" data-testid="image-signed-signature" />}
+            <div className="sign-receipt-meta">
+              <div><span>Matter</span><strong>Case #{data.caseNumber}</strong></div>
+              <div><span>Signed</span><strong>{signatureStamp(data.signedAt)}</strong></div>
+              <div><span>Document</span><strong>{data.documentName || 'Written agreement'}</strong></div>
+              <div><span>Method</span><strong>Electronic signature</strong></div>
+            </div>
+            <p className="portal-sub" style={{ marginTop: 18 }}>Keep this page, or print it for your records. If anything looks wrong, reply to the office email straight away.</p>
           </div>
         ) : (
           <>
-            {data.agreementText ? (
-              <div className="portal-agreement" data-testid="value-agreement-text">{data.agreementText}</div>
-            ) : (
-              <div className="portal-note">Your paralegal has attached a document for your review. Please sign below to confirm you've received and reviewed it.</div>
-            )}
-            <div className="portal-sign-form">
-              <div className="form-field">
-                <label className="form-label">Your full name</label>
-                <input className="field" data-testid="input-signer-name" value={signerName} onChange={(e) => setSignerName(e.target.value)} placeholder="Type your legal name" />
+            {data.documentId ? (
+              <div className="sign-doc" data-testid="section-sign-document">
+                <div className="sign-doc-bar">
+                  <span className="sign-doc-name"><FileText size={13} /> {data.documentName || 'Attached document'}</span>
+                  {data.documentSize ? <span className="mono">{formatBytes(data.documentSize)}</span> : null}
+                  {docUrl && (
+                    <a className="button button-ghost" style={{ marginLeft: 'auto', minHeight: 24, padding: '0 8px', fontSize: 11 }} href={docUrl} target="_blank" rel="noreferrer" data-testid="link-open-sign-document"><ExternalLink size={12} /> Open</a>
+                  )}
+                </div>
+                {docQuery.isLoading ? (
+                  <div style={{ padding: 18 }}><LoadingState rows={3} /></div>
+                ) : docUrl ? (
+                  isPdf ? (
+                    <iframe className="sign-doc-frame" src={`${docUrl}#view=FitH&zoom=page-width`} title={data.documentName || 'Document'} data-testid="frame-sign-document" />
+                  ) : (
+                    <img className="sign-doc-image" src={docUrl} alt={data.documentName || 'Document'} data-testid="image-sign-document" />
+                  )
+                ) : (
+                  <div className="muted" style={{ padding: 16, fontSize: 12 }}>The document could not be opened here — ask the office to email it to you.</div>
+                )}
               </div>
+            ) : null}
+            {data.agreementText ? (
+              <>
+                <div className="sign-terms-label">{data.documentId ? 'Terms of the agreement' : 'The agreement'}</div>
+                <div className="portal-agreement" data-testid="value-agreement-text">{data.agreementText}</div>
+              </>
+            ) : null}
+            <label className="check-row sign-read" data-testid="label-read-agreement">
+              <input type="checkbox" data-testid="checkbox-read-agreement" checked={readConfirmed} onChange={(e) => setReadConfirmed(e.target.checked)} />
+              <span>I have read {data.documentId ? 'the document' : 'the agreement'} above and I agree to it.</span>
+            </label>
+            <div className="sign-form">
               <div className="form-field">
-                <label className="form-label">Signature</label>
-                <SignaturePad onChange={setSignature} />
+                <label className="form-label">Your full legal name</label>
+                <input className="field" data-testid="input-signer-name" autoComplete="name" value={signerName} onChange={(e) => setSignerName(e.target.value)} placeholder="Type your full name" />
+              </div>
+              <div className="form-field" style={{ marginTop: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                  <label className="form-label">Signature</label>
+                  <button type="button" className="button button-ghost" style={{ minHeight: 24, padding: '0 8px', fontSize: 11 }} onClick={() => { setSignature(null); setPadKey((key) => key + 1); }}>Clear</button>
+                </div>
+                <SignaturePad key={padKey} onChange={setSignature} />
               </div>
               {error && <div style={{ color: 'hsl(var(--destructive))', fontSize: 12, marginTop: 8 }}>{error}</div>}
-              <button className="button button-primary" data-testid="button-submit-signature" style={{ marginTop: 14 }} disabled={submitting || !signerName.trim() || !signature} onClick={sign}>
+              <button className="button button-primary" data-testid="button-submit-signature" style={{ marginTop: 14 }} disabled={submitting || !readConfirmed || !signerName.trim() || !signature} onClick={sign}>
                 {submitting ? <Loader2 className="animate-spin" size={15} /> : <PenLine size={15} />} Sign and submit
               </button>
-              <div className="muted" style={{ fontSize: 10, marginTop: 10 }}>By signing you agree that this electronic signature is the legal equivalent of your handwritten signature.</div>
+              <div className="sign-legal">By signing you agree that this electronic signature is the legal equivalent of your handwritten signature. Your name, your signature and the date and time are recorded on case #{data.caseNumber}.</div>
             </div>
           </>
         )}

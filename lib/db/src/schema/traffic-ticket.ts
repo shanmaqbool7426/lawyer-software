@@ -228,7 +228,13 @@ const signatureRequestSchema = new Schema(
     status: { type: String, required: true, default: "pending", enum: ["pending", "signed"] },
     token: { type: String, required: true, unique: true, index: true },
     signerName: { type: String, default: null },
+    signerEmail: { type: String, default: null },
     signatureData: { type: String, default: null },
+    // The office can see whether the client confirmed they had read the terms
+    // before signing, and when the link last went out.
+    consentGiven: { type: Boolean, default: false },
+    sentAt: { type: Date, default: null },
+    sendCount: { type: Number, default: 0 },
     signedAt: { type: Date, default: null },
     createdAt: { type: Date, default: () => new Date() },
   },

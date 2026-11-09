@@ -1137,6 +1137,8 @@ export const ListSignatureRequestsResponse = zod.object({
   "token": zod.string(),
   "signerName": zod.string().nullish(),
   "signedAt": zod.coerce.date().nullish(),
+  "sentAt": zod.coerce.date().nullish(),
+  "sendCount": zod.number().optional(),
   "createdAt": zod.coerce.date()
 }))
 })
@@ -1171,6 +1173,8 @@ export const CreateSignatureRequestResponse = zod.object({
   "token": zod.string(),
   "signerName": zod.string().nullish(),
   "signedAt": zod.coerce.date().nullish(),
+  "sentAt": zod.coerce.date().nullish(),
+  "sendCount": zod.number().optional(),
   "createdAt": zod.coerce.date()
 })
 
@@ -1184,6 +1188,55 @@ export const DeleteSignatureRequestParams = zod.object({
 })
 
 export const DeleteSignatureRequestResponse = zod.void()
+
+
+/**
+ * Includes the drawn signature and the terms that were agreed to, for the office's own file.
+ * @summary Read the signed record of a signature request
+ */
+export const GetSignatureRecordParams = zod.object({
+  "id": zod.coerce.string(),
+  "requestId": zod.coerce.string()
+})
+
+export const GetSignatureRecordResponse = zod.object({
+  "id": zod.string(),
+  "caseId": zod.string(),
+  "title": zod.string(),
+  "status": zod.enum(['pending', 'signed']),
+  "agreementText": zod.string().nullish(),
+  "documentId": zod.string().nullish(),
+  "documentName": zod.string().nullish(),
+  "signerName": zod.string().nullish(),
+  "signatureData": zod.string().nullish(),
+  "consentGiven": zod.boolean().optional(),
+  "signedAt": zod.coerce.date().nullish(),
+  "sentAt": zod.coerce.date().nullish(),
+  "createdAt": zod.coerce.date(),
+  "clientName": zod.string(),
+  "caseNumber": zod.number()
+})
+
+
+/**
+ * Sends the private signing link to the client's email on file. Returns sent=false with a reason (and the link) when mail is not configured or the client has no address, so the office can copy the link instead.
+ * @summary Email a signing link to the client
+ */
+export const SendSignatureRequestParams = zod.object({
+  "id": zod.coerce.string(),
+  "requestId": zod.coerce.string()
+})
+
+export const SendSignatureRequestBody = zod.object({
+  "email": zod.string().email().optional()
+})
+
+export const SendSignatureRequestResponse = zod.object({
+  "sent": zod.boolean(),
+  "to": zod.string().nullish(),
+  "reason": zod.string().nullish().describe('not_configured, no_client_email, send_failed or already_signed'),
+  "link": zod.string()
+})
 
 
 /**
@@ -1324,6 +1377,30 @@ export const DownloadPortalDocumentResponse = zod.object({
 
 
 /**
+ * Public endpoint — the signing token authorizes access, so the client can read what they are signing.
+ * @summary Read the document attached to a signature request
+ */
+export const GetSignatureDocumentParams = zod.object({
+  "token": zod.coerce.string()
+})
+
+export const getSignatureDocumentResponseSizeMin = 0;
+
+
+
+export const GetSignatureDocumentResponse = zod.object({
+  "id": zod.string(),
+  "caseId": zod.string(),
+  "name": zod.string(),
+  "type": zod.string().nullish(),
+  "size": zod.number().min(getSignatureDocumentResponseSizeMin),
+  "uploadedAt": zod.coerce.date()
+}).and(zod.object({
+  "dataUrl": zod.string()
+}))
+
+
+/**
  * Public endpoint — the token authorizes access.
  * @summary Get a signature request for signing
  */
@@ -1334,7 +1411,10 @@ export const GetSignatureRequestParams = zod.object({
 export const GetSignatureRequestResponse = zod.object({
   "title": zod.string(),
   "agreementText": zod.string().nullish(),
+  "documentId": zod.string().nullish(),
   "documentName": zod.string().nullish(),
+  "documentType": zod.string().nullish(),
+  "documentSize": zod.number().nullish(),
   "status": zod.enum(['pending', 'signed']),
   "caseNumber": zod.number(),
   "clientName": zod.string(),
@@ -1360,7 +1440,8 @@ export const signSignatureRequestBodySignatureDataMax = 2000000;
 
 export const SignSignatureRequestBody = zod.object({
   "signerName": zod.string().min(1).max(signSignatureRequestBodySignerNameMax),
-  "signatureData": zod.string().min(1).max(signSignatureRequestBodySignatureDataMax).describe('Data URL of the signature image')
+  "signatureData": zod.string().min(1).max(signSignatureRequestBodySignatureDataMax).describe('Data URL of the signature image'),
+  "consentGiven": zod.boolean().optional().describe('The client confirmed they read the document or terms before signing')
 })
 
 export const SignSignatureRequestResponse = zod.void()

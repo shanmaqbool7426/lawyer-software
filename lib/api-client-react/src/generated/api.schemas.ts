@@ -942,6 +942,9 @@ export interface SignatureRequestSummary {
   signerName?: string | null;
   /** @nullable */
   signedAt?: string | null;
+  /** @nullable */
+  sentAt?: string | null;
+  sendCount?: number;
   createdAt: string;
 }
 
@@ -973,7 +976,13 @@ export interface SignatureRequestView {
   /** @nullable */
   agreementText?: string | null;
   /** @nullable */
+  documentId?: string | null;
+  /** @nullable */
   documentName?: string | null;
+  /** @nullable */
+  documentType?: string | null;
+  /** @nullable */
+  documentSize?: number | null;
   status: SignatureRequestViewStatus;
   caseNumber: number;
   clientName: string;
@@ -996,6 +1005,61 @@ export interface SignaturePayload {
      * @maxLength 2000000
      */
   signatureData: string;
+  /** The client confirmed they read the document or terms before signing */
+  consentGiven?: boolean;
+}
+
+export type SignatureRecordStatus = typeof SignatureRecordStatus[keyof typeof SignatureRecordStatus];
+
+
+export const SignatureRecordStatus = {
+  pending: 'pending',
+  signed: 'signed',
+} as const;
+
+export interface SignatureRecord {
+  id: string;
+  caseId: string;
+  title: string;
+  status: SignatureRecordStatus;
+  /** @nullable */
+  agreementText?: string | null;
+  /** @nullable */
+  documentId?: string | null;
+  /** @nullable */
+  documentName?: string | null;
+  /** @nullable */
+  signerName?: string | null;
+  /** @nullable */
+  signatureData?: string | null;
+  consentGiven?: boolean;
+  /** @nullable */
+  signedAt?: string | null;
+  /** @nullable */
+  sentAt?: string | null;
+  createdAt: string;
+  clientName: string;
+  caseNumber: number;
+}
+
+export interface SignatureSendInput {
+  /**
+     * Override the client's email on file
+     * @nullable
+     */
+  email?: string | null;
+}
+
+export interface SignatureSendResult {
+  sent: boolean;
+  /** @nullable */
+  to?: string | null;
+  /**
+     * not_configured, no_client_email, send_failed or already_signed
+     * @nullable
+     */
+  reason?: string | null;
+  link: string;
 }
 
 export type ListClientsParams = {
