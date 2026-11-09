@@ -185,6 +185,7 @@
 .intake-step-title { font-size:13px; font-weight:700; }
 .intake-step-sub { font-size:11px; color:hsl(var(--muted-foreground)); margin-top:2px; }
 .attach-grid { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:12px; }
+.attach-note { color:hsl(var(--muted-foreground)); font-size:11.5px; margin-bottom:14px; }
 .attach-slot { display:flex; flex-direction:column; gap:9px; min-height:118px; padding:12px; border:1px dashed hsl(var(--input)); border-radius:9px; background:hsl(var(--card)); }
 .attach-slot-filled { border-style:solid; border-color:hsl(var(--border)); }
 .attach-slot-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
@@ -253,6 +254,12 @@
 .money-label { color:hsl(var(--muted-foreground)); font:700 9px var(--app-font-mono); text-transform:uppercase; }
 .money-value { font:700 20px var(--app-font-mono); margin-top:8px; }
 .money-value.warn { color:hsl(var(--accent)); }
+/* The five facts a traffic file is worked from. They used to sit inside a card
+   halfway down the page; here they are readable without scrolling. */
+.case-strip { display:grid; grid-template-columns:repeat(auto-fit,minmax(132px,1fr)); gap:1px; background:hsl(var(--border)); border:1px solid hsl(var(--border)); border-radius:12px; overflow:hidden; margin-bottom:18px; }
+.case-strip-cell { background:hsl(var(--card)); padding:12px 14px; }
+.case-strip-cell span { display:block; color:hsl(var(--muted-foreground)); font:700 9px var(--app-font-mono); text-transform:uppercase; letter-spacing:.05em; }
+.case-strip-cell strong { display:flex; align-items:center; gap:7px; flex-wrap:wrap; font:600 12.5px var(--app-font-mono); margin-top:6px; }
 .timeline { position:relative; padding-left:25px; }
 .timeline:before { content:''; position:absolute; left:5px; top:5px; bottom:3px; width:1px; background:hsl(var(--border)); }
 .timeline-item { position:relative; padding-bottom:22px; }
