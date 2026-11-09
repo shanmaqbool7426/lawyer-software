@@ -173,6 +173,11 @@ const addDays = (iso: string, days: number) => {
 // hundred KB) before it is stored; PDFs and small files pass through untouched.
 const SHRINK_OVER_BYTES = 600 * 1024;
 const SHRINK_MAX_EDGE = 1800;
+// The API runs as a Vercel function, which drops any request body over 4.5 MB before
+// Express sees it. Base64 adds a third, so the encoded string must stay under ~4 MB.
+// Photos get there by being resized; a PDF cannot, so it has to be small on disk.
+const MAX_ENCODED_CHARS = 4_000_000;
+const FILE_TOO_LARGE = 'That file is too large to attach. Photos are resized for you; keep a PDF under about 3 MB.';
 type PreparedFile = { name: string; type: string; size: number; dataUrl: string };
 const readAsDataUrl = (file: File) =>
   new Promise<string>((resolve, reject) => {
@@ -1306,6 +1311,10 @@ function NewCase() {
     setAttachBusy(key);
     try {
       const prepared = await prepareUpload(file);
+      if (prepared.dataUrl.length > MAX_ENCODED_CHARS) {
+        setAttachError(FILE_TOO_LARGE);
+        return;
+      }
       setAttachments((current) => ({ ...current, [key]: prepared }));
     } catch {
       setAttachError('That file could not be read. Try another photo or a PDF.');
@@ -1404,6 +1413,7 @@ function CaseDetailPage() {
   const docsQuery = useListCaseDocuments(id, { query: { queryKey: getListCaseDocumentsQueryKey(id), staleTime: 10000 } });
   const docs = docsQuery.data?.data || [];
   const fileRef = useRef<HTMLInputElement>(null);
+  const [docNotice, setDocNotice] = useState('');
 
   // Trust ledger + signature requests
   const trustQuery = useListTrustEntries(id, { query: { queryKey: getListTrustEntriesQueryKey(id) } });
@@ -1526,9 +1536,14 @@ function CaseDetailPage() {
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
+    setDocNotice('');
     files.forEach(async (file) => {
-      if (file.size > 12 * 1024 * 1024) return; // photos are shrunk before upload; 12 MB is the raw ceiling
+      if (file.size > 12 * 1024 * 1024) { setDocNotice(FILE_TOO_LARGE); return; } // photos are shrunk before upload; 12 MB is the raw ceiling
       const prepared = await prepareUpload(file);
+      if (prepared.dataUrl.length > MAX_ENCODED_CHARS) {
+        setDocNotice(FILE_TOO_LARGE);
+        return;
+      }
       uploadDoc.mutate({ id, data: { name: prepared.name, type: prepared.type, size: prepared.size, dataUrl: prepared.dataUrl } }, {
         onSuccess: () => {
           queryClient.invalidateQueries({ queryKey: getListCaseDocumentsQueryKey(id) });
@@ -1690,6 +1705,7 @@ function CaseDetailPage() {
             <p style={{ margin: '8px 0 3px', fontSize: 12 }}>{uploadDoc.isPending ? 'Uploading…' : 'Click to attach files'}</p>
             <small>Ticket photos, licence scans, court notices · large photos are resized for you</small>
           </div>
+          {docNotice && <div className="intake-warn" style={{ marginTop: 8 }}>{docNotice}</div>}
           {uploadDoc.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }}>Document was not uploaded. Try again with a smaller file.</div>}
         </div>
       </section>
