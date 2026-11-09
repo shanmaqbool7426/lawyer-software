@@ -174,9 +174,10 @@ const addDays = (iso: string, days: number) => {
 const SHRINK_OVER_BYTES = 600 * 1024;
 const SHRINK_MAX_EDGE = 1800;
 // The API runs as a Vercel function, which drops any request body over 4.5 MB before
-// Express sees it. Base64 adds a third, so the encoded string must stay under ~4 MB.
-// Photos get there by being resized; a PDF cannot, so it has to be small on disk.
-const MAX_ENCODED_CHARS = 4_000_000;
+// Express sees it. Base64 adds a third, so the encoded string must stay under ~4.2 MB:
+// that is a 3.0 MB file as Explorer or a phone reports it. Photos get there by being
+// resized; a PDF cannot, so it has to be small on disk.
+const MAX_ENCODED_CHARS = 4_200_000;
 const FILE_TOO_LARGE = 'That file is too large to attach. Photos are resized for you; keep a PDF under about 3 MB.';
 type PreparedFile = { name: string; type: string; size: number; dataUrl: string };
 const readAsDataUrl = (file: File) =>
