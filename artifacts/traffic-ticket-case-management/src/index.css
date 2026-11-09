@@ -179,6 +179,32 @@
 .intake-extra summary { cursor: pointer; font-size: 12px; font-weight: 700; color: hsl(var(--muted-foreground)); user-select: none; }
 .intake-extra summary:hover { color: hsl(var(--accent)); }
 .intake-extra[open] summary { margin-bottom: 12px; }
+/* ─── Intake paperwork slots ───────────────────────────────────────────── */
+.intake-step { display:flex; align-items:center; gap:10px; margin:24px 0 12px; padding-top:16px; border-top:1px dashed hsl(var(--border)); }
+.intake-step-num { width:24px; height:24px; border-radius:50%; background:hsl(var(--accent)/.12); color:hsl(var(--accent)); display:grid; place-items:center; flex-shrink:0; }
+.intake-step-title { font-size:13px; font-weight:700; }
+.intake-step-sub { font-size:11px; color:hsl(var(--muted-foreground)); margin-top:2px; }
+.attach-grid { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:12px; }
+.attach-slot { display:flex; flex-direction:column; gap:9px; min-height:118px; padding:12px; border:1px dashed hsl(var(--input)); border-radius:9px; background:hsl(var(--card)); }
+.attach-slot-filled { border-style:solid; border-color:hsl(var(--border)); }
+.attach-slot-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.attach-slot-label { font-size:10px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:hsl(var(--muted-foreground)); }
+.attach-clear { border:0; background:transparent; color:hsl(var(--muted-foreground)); cursor:pointer; display:grid; place-items:center; padding:2px; border-radius:5px; }
+.attach-clear:hover { color:hsl(var(--destructive)); background:hsl(var(--destructive)/.09); }
+.attach-slot-hint { font-size:11px; color:hsl(var(--muted-foreground)); }
+.attach-slot-add { margin-top:auto; min-height:42px; width:100%; border:0; border-radius:7px; background:hsl(var(--accent)/.08); color:hsl(var(--accent)); font-size:11px; font-weight:700; display:inline-flex; align-items:center; justify-content:center; gap:7px; cursor:pointer; }
+.attach-slot-add:hover { background:hsl(var(--accent)/.15); }
+.attach-slot-add:disabled { opacity:.6; cursor:progress; }
+.attach-slot-file { display:flex; align-items:center; gap:10px; min-width:0; }
+.attach-slot-file img { width:54px; height:54px; object-fit:cover; border-radius:6px; border:1px solid hsl(var(--border)); flex-shrink:0; }
+.attach-slot-meta { font-size:11px; font-weight:700; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.attach-slot-meta span { display:block; font-size:10px; font-weight:500; color:hsl(var(--muted-foreground)); margin-top:2px; }
+.intake-warn { margin-top:12px; font-size:11px; color:hsl(var(--destructive)); }
+.intake-progress { margin-right:auto; font-size:11px; color:hsl(var(--muted-foreground)); }
+@media (max-width: 900px) {
+  .attach-grid { grid-template-columns:1fr; }
+  .attach-slot { min-height:0; }
+}
 .status-bars { padding: 8px 18px 20px; }
 .status-bar { margin-top: 18px; }
 .status-bar-head { display:flex; justify-content:space-between; font-size: 12px; }

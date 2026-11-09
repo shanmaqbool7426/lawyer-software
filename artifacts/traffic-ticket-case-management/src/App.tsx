@@ -6,7 +6,7 @@ import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
 import {
   Activity, AlertCircle, ArrowDownToLine, ArrowLeft, ArrowRight, BarChart3, Bell, BriefcaseBusiness,
-  Building2, Calendar, CalendarClock, Car, Check, ClipboardList, Copy, Download, ExternalLink, FilePlus2,
+  Building2, Calendar, CalendarClock, Camera, Car, Check, ClipboardList, Copy, Download, ExternalLink, Eye, FilePlus2,
   FileSpreadsheet, FileText, FolderOpen, Import, LayoutDashboard, Link2, Loader2, LogOut, Mail,
   NotebookPen, Paperclip, PenLine, Phone, Plus, Receipt, Search, Settings2, ShieldCheck, Trash2, TrendingUp,
   Upload, UserRound, Users, UsersRound, X, ReceiptText, Wallet, CalendarDays, ShieldAlert, Gavel, RefreshCw,
@@ -157,6 +157,58 @@ const localToday = () => {
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+// Calendar-day arithmetic on a yyyy-mm-dd string, immune to timezone drift.
+const addDays = (iso: string, days: number) => {
+  const [y, m, d] = iso.split('-').map(Number);
+  if (!y || !m || !d) return '';
+  const date = new Date(Date.UTC(y, m - 1, d));
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+};
+
+// A phone photo of an offence notice is 3-8 MB. Base64 adds a third on top and
+// a single MongoDB document caps at 16 MB, so a plain camera photo either fails
+// or sits at the limit. Shrink anything large to a legible 1800px JPEG (a few
+// hundred KB) before it is stored; PDFs and small files pass through untouched.
+const SHRINK_OVER_BYTES = 600 * 1024;
+const SHRINK_MAX_EDGE = 1800;
+type PreparedFile = { name: string; type: string; size: number; dataUrl: string };
+const readAsDataUrl = (file: File) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error ?? new Error('read_failed'));
+    reader.readAsDataURL(file);
+  });
+const prepareUpload = async (file: File): Promise<PreparedFile> => {
+  const raw = await readAsDataUrl(file);
+  const plain = { name: file.name, type: file.type || 'application/octet-stream', size: file.size, dataUrl: raw };
+  if (!file.type.startsWith('image/') || file.size <= SHRINK_OVER_BYTES) return plain;
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('decode_failed'));
+      el.src = raw;
+    });
+    const scale = Math.min(1, SHRINK_MAX_EDGE / Math.max(img.width, img.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return plain;
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+    return {
+      name: `${file.name.replace(/\.[^.]+$/, '')}.jpg`,
+      type: 'image/jpeg',
+      size: Math.round((dataUrl.length * 3) / 4),
+      dataUrl,
+    };
+  } catch {
+    return plain;
+  }
 };
 const initials = (name = 'Admin') => name.split(' ').map((part) => part[0]).slice(0, 2).join('').toUpperCase();
 
@@ -1157,10 +1209,79 @@ function ClientForm({ onCreated }: { onCreated: (client: Client) => void }) {
   return <div className="card detail-card"><div className="section-title">Add a client</div><div className="section-kicker">Create the client record first, then attach this case.</div><div className="form-grid" style={{ marginTop: 18 }}><div className="form-field full"><label className="form-label">Full name</label><input className="field" data-testid="input-client-name" value={form.fullName} onChange={(e) => set('fullName', e.target.value)} placeholder="e.g. Jordan Pereira" /><InlineClientConflictWarning name={form.fullName} phone={form.phone} email={form.email} /></div><div className="form-field"><label className="form-label">Phone</label><input className="field" data-testid="input-client-phone" value={form.phone} onChange={(e) => set('phone', e.target.value)} placeholder="416 555 0182" /></div><div className="form-field"><label className="form-label">Email</label><input className="field" type="email" data-testid="input-client-email" value={form.email} onChange={(e) => set('email', e.target.value)} placeholder="jordan@email.com" /></div><div className="form-field"><label className="form-label">Lead source</label><select className="select" data-testid="select-client-source" value={form.leadSourceChannel} onChange={(e) => set('leadSourceChannel', e.target.value)}>{leadSources.map((source) => <option key={source}>{source}</option>)}</select></div><div className="form-field"><label className="form-label">Source detail</label><input className="field" data-testid="input-client-source-detail" value={form.leadSourceDetail} onChange={(e) => set('leadSourceDetail', e.target.value)} placeholder="Who sent them?" /></div></div>{create.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 12 }}>Client could not be saved. Try again.</div>}<button className="button button-primary" data-testid="button-create-client" disabled={create.isPending || !form.fullName.trim()} onClick={submit} style={{ marginTop: 17 }}>{create.isPending ? <Loader2 className="animate-spin" size={15} /> : <Plus size={15} />} Create client</button></div>;
 }
 
+// The paper a traffic file actually starts with: the notice, the licence, and
+// proof the matter was filed. Each slot is one tap on a phone.
+const ATTACH_SLOTS = [
+  { key: 'ticket', label: 'Ticket copy', hint: 'Offence notice photo or scan' },
+  { key: 'licence', label: "Driver's licence", hint: 'Front of the licence' },
+  { key: 'filing', label: 'Court filing confirmation', hint: 'Proof the matter was filed' },
+] as const;
+type AttachKey = (typeof ATTACH_SLOTS)[number]['key'];
+
+function PhotoSlot({ slot, file, busy, onPick, onClear }: {
+  slot: (typeof ATTACH_SLOTS)[number];
+  file: PreparedFile | null;
+  busy: boolean;
+  onPick: (file: File) => void;
+  onClear: () => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  return (
+    <div className={`attach-slot${file ? ' attach-slot-filled' : ''}`} data-testid={`attach-${slot.key}`}>
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/*,application/pdf"
+        style={{ display: 'none' }}
+        data-testid={`input-attach-${slot.key}`}
+        onChange={(e) => {
+          const picked = e.target.files?.[0];
+          if (picked) onPick(picked);
+          if (inputRef.current) inputRef.current.value = '';
+        }}
+      />
+      <div className="attach-slot-head">
+        <span className="attach-slot-label">{slot.label}</span>
+        {file && (
+          <button type="button" className="attach-clear" data-testid={`button-clear-attach-${slot.key}`} onClick={onClear} aria-label={`Remove ${slot.label}`}>
+            <X size={12} />
+          </button>
+        )}
+      </div>
+      {file ? (
+        <div className="attach-slot-file">
+          {file.type.startsWith('image/') ? <img src={file.dataUrl} alt={slot.label} /> : <FileText size={20} />}
+          <div className="attach-slot-meta">
+            {file.name}
+            <span>{formatBytes(file.size)}</span>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="attach-slot-hint">{slot.hint}</div>
+          <button type="button" className="attach-slot-add" disabled={busy} data-testid={`button-attach-${slot.key}`} onClick={() => inputRef.current?.click()}>
+            {busy ? <Loader2 className="animate-spin" size={14} /> : <Camera size={14} />}
+            {busy ? 'Preparing…' : 'Add photo or PDF'}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 function NewCase() {
   const [, setLocation] = useLocation();
   const clients = useListClients({ page: 1, limit: 100 }, { query: { queryKey: getListClientsQueryKey({ page: 1, limit: 100 }), staleTime: 15000 } });
   const create = useCreateCase();
+  const uploadDoc = useCreateDocument();
+  const courtDate = useCreateCourtDate();
+  const [attachments, setAttachments] = useState<Record<AttachKey, PreparedFile | null>>({ ticket: null, licence: null, filing: null });
+  const [attachBusy, setAttachBusy] = useState<AttachKey | ''>('');
+  const [attachError, setAttachError] = useState('');
+  const [firstCourtDate, setFirstCourtDate] = useState('');
+  const [deadlineTouched, setDeadlineTouched] = useState(false);
+  const [savingFiles, setSavingFiles] = useState('');
+  const [saveWarning, setSaveWarning] = useState('');
   const [showClient, setShowClient] = useState(false);
   const [selectedClient, setSelectedClient] = useState('');
   const [createdClient, setCreatedClient] = useState<Client | null>(null);
@@ -1168,11 +1289,60 @@ function NewCase() {
   const set = (key: keyof typeof form, value: string) => setForm((current) => ({ ...current, [key]: value }));
   const num = (v: string) => (v === '' ? undefined : Number(v));
   const txt = (v: string) => (v.trim() ? v.trim() : undefined);
-  const submit = () => { if (!selectedClient || !form.offenceDate || !form.totalFee) return; create.mutate({ data: { clientId: selectedClient, intakeDate: form.intakeDate, offenceDate: form.offenceDate, status: form.status, totalFee: Number(form.totalFee), ticketNumber: txt(form.ticketNumber), statuteCode: txt(form.statuteCode), offenceDescription: txt(form.offenceDescription), officeCode: txt(form.officeCode), courtLocation: txt(form.courtLocation), nextFollowUpDate: form.nextFollowUpDate || undefined, firstNote: txt(form.firstNote), responseDeadline: form.responseDeadline || undefined, citationIssuingAgency: txt(form.citationIssuingAgency), officerName: txt(form.officerName), officerBadgeNumber: txt(form.officerBadgeNumber), offenceLocation: txt(form.offenceLocation), speedAlleged: num(form.speedAlleged), speedLimit: num(form.speedLimit), speedUnit: (form.speedUnit as 'km/h' | 'mph' | undefined) || undefined, licencePlate: txt(form.licencePlate), licencePlateRegion: txt(form.licencePlateRegion), vehicleMake: txt(form.vehicleMake), vehicleModel: txt(form.vehicleModel), vehicleYear: num(form.vehicleYear), vehicleColour: txt(form.vehicleColour), vehicleVIN: txt(form.vehicleVIN), driversLicenceNumber: txt(form.driversLicenceNumber), driversLicenceRegion: txt(form.driversLicenceRegion), driversLicenceExpiry: form.driversLicenceExpiry || undefined, courtFileNumber: txt(form.courtFileNumber), courtRoomNumber: txt(form.courtRoomNumber), courtJurisdiction: txt(form.courtJurisdiction), hearingType: txt(form.hearingType), partType: txt(form.partType), retainerAmount: num(form.retainerAmount), retainerPaidDate: form.retainerPaidDate || undefined, setFine: num(form.setFine), victimSurcharge: num(form.victimSurcharge), disbursements: num(form.disbursements), priority: (form.priority as 'Low' | 'Normal' | 'High' | 'Urgent' | undefined) || undefined, assignedTo: txt(form.assignedTo), tags: form.tags ? form.tags.split(',').map((t) => t.trim()).filter(Boolean) : undefined, disclosureRequestedDate: form.disclosureRequestedDate || undefined, disclosureReceivedDate: form.disclosureReceivedDate || undefined } }, { onSuccess: (item) => { queryClient.invalidateQueries({ queryKey: getListCasesQueryKey() }); queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() }); setLocation(`/cases/${item.id}`); } }); };
+  // The notice gives 15 days from service to pick an option. Prefill the
+  // deadline from the offence date until someone types their own.
+  useEffect(() => {
+    if (!deadlineTouched && form.offenceDate) {
+      setForm((current) => ({ ...current, responseDeadline: addDays(form.offenceDate, 15) }));
+    }
+  }, [form.offenceDate, deadlineTouched]);
+
+  const pickAttachment = async (key: AttachKey, file: File) => {
+    if (file.size > 12 * 1024 * 1024) {
+      setAttachError('That file is over 12 MB — photograph the page again or scan it smaller.');
+      return;
+    }
+    setAttachError('');
+    setAttachBusy(key);
+    try {
+      const prepared = await prepareUpload(file);
+      setAttachments((current) => ({ ...current, [key]: prepared }));
+    } catch {
+      setAttachError('That file could not be read. Try another photo or a PDF.');
+    } finally {
+      setAttachBusy('');
+    }
+  };
+
+  // The case must exist before documents can hang off it, so the intake saves
+  // the record first and then walks the paperwork onto it.
+  const saveIntakeFiles = async (caseId: string) => {
+    setSaveWarning('');
+    for (const slot of ATTACH_SLOTS) {
+      const file = attachments[slot.key];
+      if (!file) continue;
+      setSavingFiles(`Uploading ${slot.label.toLowerCase()}…`);
+      try {
+        await uploadDoc.mutateAsync({ id: caseId, data: { name: `${slot.label} — ${file.name}`, type: file.type, size: file.size, dataUrl: file.dataUrl } });
+      } catch {
+        setSaveWarning('The case was saved, but some attachments did not upload. Add them from the case page.');
+      }
+    }
+    if (firstCourtDate) {
+      setSavingFiles('Saving the court date…');
+      try {
+        await courtDate.mutateAsync({ id: caseId, data: { date: firstCourtDate } });
+      } catch {
+        setSaveWarning('The case was saved, but the court date did not. Add it from the case page.');
+      }
+    }
+    setSavingFiles('');
+  };
+  const submit = () => { if (!selectedClient || !form.offenceDate || !form.totalFee) return; create.mutate({ data: { clientId: selectedClient, intakeDate: form.intakeDate, offenceDate: form.offenceDate, status: form.status, totalFee: Number(form.totalFee), ticketNumber: txt(form.ticketNumber), statuteCode: txt(form.statuteCode), offenceDescription: txt(form.offenceDescription), officeCode: txt(form.officeCode), courtLocation: txt(form.courtLocation), nextFollowUpDate: form.nextFollowUpDate || undefined, firstNote: txt(form.firstNote), responseDeadline: form.responseDeadline || undefined, citationIssuingAgency: txt(form.citationIssuingAgency), officerName: txt(form.officerName), officerBadgeNumber: txt(form.officerBadgeNumber), offenceLocation: txt(form.offenceLocation), speedAlleged: num(form.speedAlleged), speedLimit: num(form.speedLimit), speedUnit: (form.speedUnit as 'km/h' | 'mph' | undefined) || undefined, licencePlate: txt(form.licencePlate), licencePlateRegion: txt(form.licencePlateRegion), vehicleMake: txt(form.vehicleMake), vehicleModel: txt(form.vehicleModel), vehicleYear: num(form.vehicleYear), vehicleColour: txt(form.vehicleColour), vehicleVIN: txt(form.vehicleVIN), driversLicenceNumber: txt(form.driversLicenceNumber), driversLicenceRegion: txt(form.driversLicenceRegion), driversLicenceExpiry: form.driversLicenceExpiry || undefined, courtFileNumber: txt(form.courtFileNumber), courtRoomNumber: txt(form.courtRoomNumber), courtJurisdiction: txt(form.courtJurisdiction), hearingType: txt(form.hearingType), partType: txt(form.partType), retainerAmount: num(form.retainerAmount), retainerPaidDate: form.retainerPaidDate || undefined, setFine: num(form.setFine), victimSurcharge: num(form.victimSurcharge), disbursements: num(form.disbursements), priority: (form.priority as 'Low' | 'Normal' | 'High' | 'Urgent' | undefined) || undefined, assignedTo: txt(form.assignedTo), tags: form.tags ? form.tags.split(',').map((t) => t.trim()).filter(Boolean) : undefined, disclosureRequestedDate: form.disclosureRequestedDate || undefined, disclosureReceivedDate: form.disclosureReceivedDate || undefined } }, { onSuccess: async (item) => { queryClient.invalidateQueries({ queryKey: getListCasesQueryKey() }); queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() }); await saveIntakeFiles(item.id); queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(item.id) }); setLocation(`/cases/${item.id}`); } }); };
   if (clients.isLoading) return <><PageHeader eyebrow="Operations / Intake" title="New case" /><LoadingState rows={5} /></>;
   return <><PageHeader eyebrow="Operations / Intake" title="Open a new matter" copy="Start with the client, then capture only what the docket needs to move." action={<Link href="/cases" className="button button-ghost" data-testid="link-cancel-intake"><ArrowLeft size={15} /> Cancel</Link>} />
     {(!clients.data?.data?.length && !createdClient) || showClient ? <div style={{ marginBottom: 18 }}><ClientForm onCreated={(client) => { setCreatedClient(client); setSelectedClient(client.id); setShowClient(false); }} /></div> : null}
-    <section className="card detail-card"><div className="section-title">Case intake</div><div className="section-kicker">Required fields are kept intentionally short. You can edit the record later.</div><div className="form-grid" style={{ marginTop: 20 }}><div className="form-field full"><label className="form-label">Client</label><div style={{ display: 'flex', gap: 8 }}><select className="select" data-testid="select-intake-client" value={selectedClient} onChange={(e) => setSelectedClient(e.target.value)}><option value="">Select a client</option>{(clients.data?.data || []).map((client) => <option value={client.id} key={client.id}>{client.fullName}</option>)}</select>{!showClient && <button className="button button-ghost" data-testid="button-add-intake-client" onClick={() => setShowClient(true)}><Plus size={15} /> New client</button>}</div></div><div className="form-field"><label className="form-label">Intake date</label><input className="field" type="date" data-testid="input-intake-date" value={form.intakeDate} onChange={(e) => set('intakeDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Offence date</label><input className="field" type="date" data-testid="input-offence-date" value={form.offenceDate} onChange={(e) => set('offenceDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Ticket number</label><input className="field" data-testid="input-ticket-number" value={form.ticketNumber} onChange={(e) => set('ticketNumber', e.target.value)} placeholder="e.g. T12345678" /></div><div className="form-field"><label className="form-label">Statute code</label><input className="field" data-testid="input-statute-code" value={form.statuteCode} onChange={(e) => set('statuteCode', e.target.value)} placeholder="HTA 128" /></div><div className="form-field full"><InlineCaseConflictWarning ticketNumber={form.ticketNumber} statuteCode={form.statuteCode} clientId={selectedClient || undefined} /></div><div className="form-field full"><InlineIncidentWarning offenceDate={form.offenceDate} ticketNumber={form.ticketNumber} officerName={form.officerName} officerBadgeNumber={form.officerBadgeNumber} offenceLocation={form.offenceLocation} clientId={selectedClient || undefined} /></div><div className="form-field full"><label className="form-label">Offence description</label><input className="field" data-testid="input-offence-description" value={form.offenceDescription} onChange={(e) => set('offenceDescription', e.target.value)} placeholder="Driving while under suspension" /></div><div className="form-field"><label className="form-label">Office code</label><input className="field" data-testid="input-office-code" value={form.officeCode} onChange={(e) => set('officeCode', e.target.value)} placeholder="TOR-03" /></div><div className="form-field"><label className="form-label">Court location</label><input className="field" data-testid="input-court-location" value={form.courtLocation} onChange={(e) => set('courtLocation', e.target.value)} /></div><div className="form-field"><label className="form-label">Status</label><select className="select" data-testid="select-intake-status" value={form.status} onChange={(e) => set('status', e.target.value)}>{statuses.map((item) => <option key={item}>{item}</option>)}</select></div><div className="form-field"><label className="form-label">Total fee (CAD)</label><input className="field" type="number" min="0" data-testid="input-total-fee" value={form.totalFee} onChange={(e) => set('totalFee', e.target.value)} placeholder="1250" /></div><div className="form-field"><label className="form-label">Next follow-up</label><input className="field" type="date" data-testid="input-next-followup" value={form.nextFollowUpDate} onChange={(e) => set('nextFollowUpDate', e.target.value)} /></div><div className="form-field full"><label className="form-label">First note <span className="muted">(optional)</span></label><textarea className="textarea" data-testid="input-first-note" value={form.firstNote} onChange={(e) => set('firstNote', e.target.value)} placeholder="What should you remember when you return to this file?" /></div></div><details className="intake-extra" data-testid="details-intake-extended"><summary>Add ticket, vehicle, driver, court &amp; fee details (optional)</summary><div className="form-grid" style={{ marginTop: 14 }}><div className="form-field full"><div className="form-label" style={{ textTransform: 'uppercase', letterSpacing: '.07em', fontSize: 10 }}>Ticket &amp; officer</div></div><div className="form-field"><label className="form-label">Response deadline</label><input className="field" type="date" data-testid="input-response-deadline" value={form.responseDeadline} onChange={(e) => set('responseDeadline', e.target.value)} /></div><div className="form-field"><label className="form-label">Issuing agency</label><input className="field" data-testid="input-citation-agency" value={form.citationIssuingAgency} onChange={(e) => set('citationIssuingAgency', e.target.value)} placeholder="Peel Regional Police" /></div><div className="form-field"><label className="form-label">Officer name</label><input className="field" data-testid="input-officer-name" value={form.officerName} onChange={(e) => set('officerName', e.target.value)} placeholder="Const. J. Whitfield" /></div><div className="form-field"><label className="form-label">Badge number</label><input className="field" data-testid="input-officer-badge" value={form.officerBadgeNumber} onChange={(e) => set('officerBadgeNumber', e.target.value)} /></div><div className="form-field"><label className="form-label">Offence location</label><input className="field" data-testid="input-offence-location" value={form.offenceLocation} onChange={(e) => set('offenceLocation', e.target.value)} placeholder="Hwy 410 @ Courtneypark" /></div><div className="form-field full"><div className="form-label" style={{ textTransform: 'uppercase', letterSpacing: '.07em', fontSize: 10, marginTop: 6 }}>Vehicle &amp; speed</div></div><div className="form-field"><label className="form-label">Speed alleged</label><input className="field" type="number" data-testid="input-speed-alleged" value={form.speedAlleged} onChange={(e) => set('speedAlleged', e.target.value)} /></div><div className="form-field"><label className="form-label">Speed limit</label><input className="field" type="number" data-testid="input-speed-limit" value={form.speedLimit} onChange={(e) => set('speedLimit', e.target.value)} /></div><div className="form-field"><label className="form-label">Speed unit</label><select className="select" data-testid="select-speed-unit" value={form.speedUnit} onChange={(e) => set('speedUnit', e.target.value)}><option>km/h</option><option>mph</option></select></div><div className="form-field"><label className="form-label">Licence plate</label><input className="field" data-testid="input-licence-plate" value={form.licencePlate} onChange={(e) => set('licencePlate', e.target.value)} placeholder="CXQD 882" /></div><div className="form-field"><label className="form-label">Plate region</label><input className="field" data-testid="input-plate-region" value={form.licencePlateRegion} onChange={(e) => set('licencePlateRegion', e.target.value)} /></div><div className="form-field"><label className="form-label">Make</label><input className="field" data-testid="input-vehicle-make" value={form.vehicleMake} onChange={(e) => set('vehicleMake', e.target.value)} placeholder="Honda" /></div><div className="form-field"><label className="form-label">Model</label><input className="field" data-testid="input-vehicle-model" value={form.vehicleModel} onChange={(e) => set('vehicleModel', e.target.value)} placeholder="Civic" /></div><div className="form-field"><label className="form-label">Year</label><input className="field" type="number" data-testid="input-vehicle-year" value={form.vehicleYear} onChange={(e) => set('vehicleYear', e.target.value)} placeholder="2023" /></div><div className="form-field"><label className="form-label">Colour</label><input className="field" data-testid="input-vehicle-colour" value={form.vehicleColour} onChange={(e) => set('vehicleColour', e.target.value)} /></div><div className="form-field"><label className="form-label">VIN</label><input className="field" data-testid="input-vehicle-vin" value={form.vehicleVIN} onChange={(e) => set('vehicleVIN', e.target.value)} /></div><div className="form-field full"><div className="form-label" style={{ textTransform: 'uppercase', letterSpacing: '.07em', fontSize: 10, marginTop: 6 }}>Driver's licence</div></div><div className="form-field"><label className="form-label">Licence number</label><input className="field" data-testid="input-dl-number" value={form.driversLicenceNumber} onChange={(e) => set('driversLicenceNumber', e.target.value)} /></div><div className="form-field"><label className="form-label">Licence region</label><input className="field" data-testid="input-dl-region" value={form.driversLicenceRegion} onChange={(e) => set('driversLicenceRegion', e.target.value)} /></div><div className="form-field"><label className="form-label">Licence expiry</label><input className="field" type="date" data-testid="input-dl-expiry" value={form.driversLicenceExpiry} onChange={(e) => set('driversLicenceExpiry', e.target.value)} /></div><div className="form-field full"><div className="form-label" style={{ textTransform: 'uppercase', letterSpacing: '.07em', fontSize: 10, marginTop: 6 }}>Court</div></div><div className="form-field"><label className="form-label">Court file no.</label><input className="field" data-testid="input-court-file" value={form.courtFileNumber} onChange={(e) => set('courtFileNumber', e.target.value)} placeholder="CF-26-009871" /></div><div className="form-field"><label className="form-label">Room</label><input className="field" data-testid="input-court-room" value={form.courtRoomNumber} onChange={(e) => set('courtRoomNumber', e.target.value)} /></div><div className="form-field"><label className="form-label">Jurisdiction</label><input className="field" data-testid="input-court-jurisdiction" value={form.courtJurisdiction} onChange={(e) => set('courtJurisdiction', e.target.value)} placeholder="Brampton" /></div><div className="form-field"><label className="form-label">Hearing type</label><input className="field" data-testid="input-hearing-type" value={form.hearingType} onChange={(e) => set('hearingType', e.target.value)} placeholder="Trial" /></div><div className="form-field"><label className="form-label">Part type</label><input className="field" data-testid="input-part-type" value={form.partType} onChange={(e) => set('partType', e.target.value)} placeholder="Part I" /></div><div className="form-field full"><div className="form-label" style={{ textTransform: 'uppercase', letterSpacing: '.07em', fontSize: 10, marginTop: 6 }}>Fees, retainer &amp; workflow</div></div><div className="form-field"><label className="form-label">Retainer amount</label><input className="field" type="number" data-testid="input-retainer-amount" value={form.retainerAmount} onChange={(e) => set('retainerAmount', e.target.value)} /></div><div className="form-field"><label className="form-label">Retainer paid date</label><input className="field" type="date" data-testid="input-retainer-paid" value={form.retainerPaidDate} onChange={(e) => set('retainerPaidDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Set fine</label><input className="field" type="number" data-testid="input-set-fine" value={form.setFine} onChange={(e) => set('setFine', e.target.value)} /></div><div className="form-field"><label className="form-label">Victim surcharge</label><input className="field" type="number" data-testid="input-victim-surcharge" value={form.victimSurcharge} onChange={(e) => set('victimSurcharge', e.target.value)} /></div><div className="form-field"><label className="form-label">Disbursements</label><input className="field" type="number" data-testid="input-disbursements" value={form.disbursements} onChange={(e) => set('disbursements', e.target.value)} /></div><div className="form-field"><label className="form-label">Priority</label><select className="select" data-testid="select-priority" value={form.priority} onChange={(e) => set('priority', e.target.value)}>{['Low', 'Normal', 'High', 'Urgent'].map((p) => <option key={p}>{p}</option>)}</select></div><div className="form-field"><label className="form-label">Assigned to</label><input className="field" data-testid="input-assigned-to" value={form.assignedTo} onChange={(e) => set('assignedTo', e.target.value)} /></div><div className="form-field"><label className="form-label">Tags <span className="muted">(comma separated)</span></label><input className="field" data-testid="input-tags" value={form.tags} onChange={(e) => set('tags', e.target.value)} placeholder="speeding, trial" /></div><div className="form-field"><label className="form-label">Disclosure requested</label><input className="field" type="date" data-testid="input-disclosure-requested" value={form.disclosureRequestedDate} onChange={(e) => set('disclosureRequestedDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Disclosure received</label><input className="field" type="date" data-testid="input-disclosure-received" value={form.disclosureReceivedDate} onChange={(e) => set('disclosureReceivedDate', e.target.value)} /></div></div></details>{create.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 12, marginTop: 15 }}>Case could not be created. Check the required fields and try again.</div>}<div className="form-actions"><Link href="/cases" className="button button-ghost" data-testid="button-cancel-case">Cancel</Link><button className="button button-accent" data-testid="button-create-case" disabled={create.isPending || !selectedClient || !form.offenceDate || !form.totalFee} onClick={submit}>{create.isPending ? <Loader2 className="animate-spin" size={15} /> : <FilePlus2 size={15} />} Open case</button></div></section>
+    <section className="card detail-card"><div className="section-title">Case intake</div><div className="section-kicker">Client, ticket, court date and the paperwork. Everything else can wait.</div><div className="form-grid" style={{ marginTop: 20 }}><div className="form-field full"><label className="form-label">Client</label><div style={{ display: 'flex', gap: 8 }}><select className="select" data-testid="select-intake-client" value={selectedClient} onChange={(e) => setSelectedClient(e.target.value)}><option value="">Select a client</option>{(clients.data?.data || []).map((client) => <option value={client.id} key={client.id}>{client.fullName}</option>)}</select>{!showClient && <button className="button button-ghost" data-testid="button-add-intake-client" onClick={() => setShowClient(true)}><Plus size={15} /> New client</button>}</div></div><div className="form-field"><label className="form-label">Intake date</label><input className="field" type="date" data-testid="input-intake-date" value={form.intakeDate} onChange={(e) => set('intakeDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Offence date</label><input className="field" type="date" data-testid="input-offence-date" value={form.offenceDate} onChange={(e) => set('offenceDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Ticket number</label><input className="field" data-testid="input-ticket-number" value={form.ticketNumber} onChange={(e) => set('ticketNumber', e.target.value)} placeholder="e.g. T12345678" /></div><div className="form-field"><label className="form-label">Statute code</label><input className="field" data-testid="input-statute-code" value={form.statuteCode} onChange={(e) => set('statuteCode', e.target.value)} placeholder="HTA 128" /></div><div className="form-field full"><InlineCaseConflictWarning ticketNumber={form.ticketNumber} statuteCode={form.statuteCode} clientId={selectedClient || undefined} /></div><div className="form-field full"><InlineIncidentWarning offenceDate={form.offenceDate} ticketNumber={form.ticketNumber} officerName={form.officerName} officerBadgeNumber={form.officerBadgeNumber} offenceLocation={form.offenceLocation} clientId={selectedClient || undefined} /></div><div className="form-field full"><label className="form-label">Offence description</label><input className="field" data-testid="input-offence-description" value={form.offenceDescription} onChange={(e) => set('offenceDescription', e.target.value)} placeholder="Driving while under suspension" /></div><div className="form-field"><label className="form-label">Response deadline <span className="muted">(15 days)</span></label><input className="field" type="date" data-testid="input-response-deadline" value={form.responseDeadline} onChange={(e) => { setDeadlineTouched(true); set('responseDeadline', e.target.value); }} /></div><div className="form-field"><label className="form-label">Licence plate</label><input className="field" data-testid="input-licence-plate" value={form.licencePlate} onChange={(e) => set('licencePlate', e.target.value)} placeholder="DHD P231" /></div><div className="form-field"><label className="form-label">Driver&apos;s licence no.</label><input className="field" data-testid="input-dl-number" value={form.driversLicenceNumber} onChange={(e) => set('driversLicenceNumber', e.target.value)} placeholder="P0606 59409 30610" /></div><div className="form-field"><label className="form-label">Court location</label><input className="field" data-testid="input-court-location" value={form.courtLocation} onChange={(e) => set('courtLocation', e.target.value)} /></div><div className="form-field"><label className="form-label">Status</label><select className="select" data-testid="select-intake-status" value={form.status} onChange={(e) => set('status', e.target.value)}>{statuses.map((item) => <option key={item}>{item}</option>)}</select></div><div className="form-field"><label className="form-label">Total fee (CAD)</label><input className="field" type="number" min="0" data-testid="input-total-fee" value={form.totalFee} onChange={(e) => set('totalFee', e.target.value)} placeholder="1250" /></div><div className="form-field"><label className="form-label">Next follow-up</label><input className="field" type="date" data-testid="input-next-followup" value={form.nextFollowUpDate} onChange={(e) => set('nextFollowUpDate', e.target.value)} /></div><div className="form-field"><label className="form-label">First court date <span className="muted">(optional)</span></label><input className="field" type="date" data-testid="input-first-court-date" value={firstCourtDate} onChange={(e) => setFirstCourtDate(e.target.value)} /></div><div className="form-field full"><label className="form-label">First note <span className="muted">(optional)</span></label><textarea className="textarea" data-testid="input-first-note" value={form.firstNote} onChange={(e) => set('firstNote', e.target.value)} placeholder="What should you remember when you return to this file?" /></div></div><div className="intake-step"><span className="intake-step-num"><Camera size={11} /></span><div><div className="intake-step-title">Paperwork</div><div className="intake-step-sub">Photograph the pages you were handed. They attach to the file the moment it opens.</div></div></div><div className="attach-grid">{ATTACH_SLOTS.map((slot) => <PhotoSlot key={slot.key} slot={slot} file={attachments[slot.key]} busy={attachBusy === slot.key} onPick={(file) => pickAttachment(slot.key, file)} onClear={() => setAttachments((current) => ({ ...current, [slot.key]: null }))} />)}</div>{attachError && <div className="intake-warn">{attachError}</div>}<details className="intake-extra" data-testid="details-intake-extended"><summary>Add ticket, vehicle, driver, court &amp; fee details (optional)</summary><div className="form-grid" style={{ marginTop: 14 }}><div className="form-field full"><div className="form-label" style={{ textTransform: 'uppercase', letterSpacing: '.07em', fontSize: 10 }}>Ticket &amp; officer</div></div><div className="form-field"><label className="form-label">Issuing agency</label><input className="field" data-testid="input-citation-agency" value={form.citationIssuingAgency} onChange={(e) => set('citationIssuingAgency', e.target.value)} placeholder="Peel Regional Police" /></div><div className="form-field"><label className="form-label">Officer name</label><input className="field" data-testid="input-officer-name" value={form.officerName} onChange={(e) => set('officerName', e.target.value)} placeholder="Const. J. Whitfield" /></div><div className="form-field"><label className="form-label">Badge number</label><input className="field" data-testid="input-officer-badge" value={form.officerBadgeNumber} onChange={(e) => set('officerBadgeNumber', e.target.value)} /></div><div className="form-field"><label className="form-label">Offence location</label><input className="field" data-testid="input-offence-location" value={form.offenceLocation} onChange={(e) => set('offenceLocation', e.target.value)} placeholder="Hwy 410 @ Courtneypark" /></div><div className="form-field full"><div className="form-label" style={{ textTransform: 'uppercase', letterSpacing: '.07em', fontSize: 10, marginTop: 6 }}>Vehicle &amp; speed</div></div><div className="form-field"><label className="form-label">Speed alleged</label><input className="field" type="number" data-testid="input-speed-alleged" value={form.speedAlleged} onChange={(e) => set('speedAlleged', e.target.value)} /></div><div className="form-field"><label className="form-label">Speed limit</label><input className="field" type="number" data-testid="input-speed-limit" value={form.speedLimit} onChange={(e) => set('speedLimit', e.target.value)} /></div><div className="form-field"><label className="form-label">Speed unit</label><select className="select" data-testid="select-speed-unit" value={form.speedUnit} onChange={(e) => set('speedUnit', e.target.value)}><option>km/h</option><option>mph</option></select></div><div className="form-field"><label className="form-label">Plate region</label><input className="field" data-testid="input-plate-region" value={form.licencePlateRegion} onChange={(e) => set('licencePlateRegion', e.target.value)} /></div><div className="form-field"><label className="form-label">Make</label><input className="field" data-testid="input-vehicle-make" value={form.vehicleMake} onChange={(e) => set('vehicleMake', e.target.value)} placeholder="Honda" /></div><div className="form-field"><label className="form-label">Model</label><input className="field" data-testid="input-vehicle-model" value={form.vehicleModel} onChange={(e) => set('vehicleModel', e.target.value)} placeholder="Civic" /></div><div className="form-field"><label className="form-label">Year</label><input className="field" type="number" data-testid="input-vehicle-year" value={form.vehicleYear} onChange={(e) => set('vehicleYear', e.target.value)} placeholder="2023" /></div><div className="form-field"><label className="form-label">Colour</label><input className="field" data-testid="input-vehicle-colour" value={form.vehicleColour} onChange={(e) => set('vehicleColour', e.target.value)} /></div><div className="form-field"><label className="form-label">VIN</label><input className="field" data-testid="input-vehicle-vin" value={form.vehicleVIN} onChange={(e) => set('vehicleVIN', e.target.value)} /></div><div className="form-field full"><div className="form-label" style={{ textTransform: 'uppercase', letterSpacing: '.07em', fontSize: 10, marginTop: 6 }}>Driver's licence</div></div><div className="form-field"><label className="form-label">Licence region</label><input className="field" data-testid="input-dl-region" value={form.driversLicenceRegion} onChange={(e) => set('driversLicenceRegion', e.target.value)} /></div><div className="form-field"><label className="form-label">Licence expiry</label><input className="field" type="date" data-testid="input-dl-expiry" value={form.driversLicenceExpiry} onChange={(e) => set('driversLicenceExpiry', e.target.value)} /></div><div className="form-field full"><div className="form-label" style={{ textTransform: 'uppercase', letterSpacing: '.07em', fontSize: 10, marginTop: 6 }}>Court</div></div><div className="form-field"><label className="form-label">Court file no.</label><input className="field" data-testid="input-court-file" value={form.courtFileNumber} onChange={(e) => set('courtFileNumber', e.target.value)} placeholder="CF-26-009871" /></div><div className="form-field"><label className="form-label">Room</label><input className="field" data-testid="input-court-room" value={form.courtRoomNumber} onChange={(e) => set('courtRoomNumber', e.target.value)} /></div><div className="form-field"><label className="form-label">Jurisdiction</label><input className="field" data-testid="input-court-jurisdiction" value={form.courtJurisdiction} onChange={(e) => set('courtJurisdiction', e.target.value)} placeholder="Brampton" /></div><div className="form-field"><label className="form-label">Hearing type</label><input className="field" data-testid="input-hearing-type" value={form.hearingType} onChange={(e) => set('hearingType', e.target.value)} placeholder="Trial" /></div><div className="form-field"><label className="form-label">Part type</label><input className="field" data-testid="input-part-type" value={form.partType} onChange={(e) => set('partType', e.target.value)} placeholder="Part I" /></div><div className="form-field full"><div className="form-label" style={{ textTransform: 'uppercase', letterSpacing: '.07em', fontSize: 10, marginTop: 6 }}>Fees, retainer &amp; workflow</div></div><div className="form-field"><label className="form-label">Retainer amount</label><input className="field" type="number" data-testid="input-retainer-amount" value={form.retainerAmount} onChange={(e) => set('retainerAmount', e.target.value)} /></div><div className="form-field"><label className="form-label">Retainer paid date</label><input className="field" type="date" data-testid="input-retainer-paid" value={form.retainerPaidDate} onChange={(e) => set('retainerPaidDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Set fine</label><input className="field" type="number" data-testid="input-set-fine" value={form.setFine} onChange={(e) => set('setFine', e.target.value)} /></div><div className="form-field"><label className="form-label">Victim surcharge</label><input className="field" type="number" data-testid="input-victim-surcharge" value={form.victimSurcharge} onChange={(e) => set('victimSurcharge', e.target.value)} /></div><div className="form-field"><label className="form-label">Disbursements</label><input className="field" type="number" data-testid="input-disbursements" value={form.disbursements} onChange={(e) => set('disbursements', e.target.value)} /></div><div className="form-field"><label className="form-label">Priority</label><select className="select" data-testid="select-priority" value={form.priority} onChange={(e) => set('priority', e.target.value)}>{['Low', 'Normal', 'High', 'Urgent'].map((p) => <option key={p}>{p}</option>)}</select></div><div className="form-field"><label className="form-label">Assigned to</label><input className="field" data-testid="input-assigned-to" value={form.assignedTo} onChange={(e) => set('assignedTo', e.target.value)} /></div><div className="form-field"><label className="form-label">Tags <span className="muted">(comma separated)</span></label><input className="field" data-testid="input-tags" value={form.tags} onChange={(e) => set('tags', e.target.value)} placeholder="speeding, trial" /></div><div className="form-field"><label className="form-label">Disclosure requested</label><input className="field" type="date" data-testid="input-disclosure-requested" value={form.disclosureRequestedDate} onChange={(e) => set('disclosureRequestedDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Disclosure received</label><input className="field" type="date" data-testid="input-disclosure-received" value={form.disclosureReceivedDate} onChange={(e) => set('disclosureReceivedDate', e.target.value)} /></div></div></details>{saveWarning && <div className="intake-warn">{saveWarning}</div>}{create.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 12, marginTop: 15 }}>Case could not be created. Check the required fields and try again.</div>}<div className="form-actions"><span className="intake-progress">{savingFiles}</span><Link href="/cases" className="button button-ghost" data-testid="button-cancel-case">Cancel</Link><button className="button button-accent" data-testid="button-create-case" disabled={create.isPending || !!savingFiles || !selectedClient || !form.offenceDate || !form.totalFee} onClick={submit}>{create.isPending ? <Loader2 className="animate-spin" size={15} /> : <FilePlus2 size={15} />} Open case</button></div></section>
   </>;
 }
 
@@ -1356,18 +1526,15 @@ function CaseDetailPage() {
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
-    files.forEach((file) => {
-      if (file.size > 5 * 1024 * 1024) return; // ~8 MB after base64 inflation; server caps the payload
-      const reader = new FileReader();
-      reader.onload = () => {
-        uploadDoc.mutate({ id, data: { name: file.name, type: file.type || undefined, size: file.size, dataUrl: reader.result as string } }, {
-          onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: getListCaseDocumentsQueryKey(id) });
-            queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(id) });
-          },
-        });
-      };
-      reader.readAsDataURL(file);
+    files.forEach(async (file) => {
+      if (file.size > 12 * 1024 * 1024) return; // photos are shrunk before upload; 12 MB is the raw ceiling
+      const prepared = await prepareUpload(file);
+      uploadDoc.mutate({ id, data: { name: prepared.name, type: prepared.type, size: prepared.size, dataUrl: prepared.dataUrl } }, {
+        onSuccess: () => {
+          queryClient.invalidateQueries({ queryKey: getListCaseDocumentsQueryKey(id) });
+          queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(id) });
+        },
+      });
     });
     if (fileRef.current) fileRef.current.value = '';
   };
@@ -1380,6 +1547,18 @@ function CaseDetailPage() {
       anchor.download = doc.name;
       anchor.click();
     } catch { /* download failed */ }
+  };
+
+  // A ticket is read on screen far more often than saved. Opening the scan in
+  // its own tab is the honest preview and needs no PDF viewer.
+  const handleViewDoc = async (docId: string) => {
+    try {
+      const doc = await getDocument(id, docId);
+      const blob = await (await fetch(doc.dataUrl)).blob();
+      const url = URL.createObjectURL(blob);
+      window.open(url, '_blank', 'noopener');
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch { /* preview failed */ }
   };
 
   const handleDeleteDoc = (docId: string) => {
@@ -1496,6 +1675,7 @@ function CaseDetailPage() {
                   <div className="muted" style={{ fontSize: 10, marginTop: 2 }}>{formatBytes(doc.size)} · {compactDate(doc.uploadedAt)}</div>
                 </div>
                 <div style={{ display: 'flex', gap: 6 }}>
+                  <button className="button button-ghost" style={{ minHeight: 28, padding: '0 8px' }} data-testid={`button-view-doc-${doc.id}`} aria-label={`Open ${doc.name}`} onClick={() => handleViewDoc(doc.id)}><Eye size={13} /></button>
                   <button className="button button-ghost" style={{ minHeight: 28, padding: '0 8px' }} data-testid={`button-download-doc-${doc.id}`} onClick={() => handleDownloadDoc(doc.id)}><Download size={13} /></button>
                   <button className="button button-danger" style={{ minHeight: 28, padding: '0 8px' }} data-testid={`button-delete-doc-${doc.id}`} onClick={() => handleDeleteDoc(doc.id)}><Trash2 size={13} /></button>
                 </div>
@@ -1508,9 +1688,9 @@ function CaseDetailPage() {
           <div className="dropzone" style={{ cursor: 'pointer' }} onClick={() => fileRef.current?.click()}>
             <Upload size={20} />
             <p style={{ margin: '8px 0 3px', fontSize: 12 }}>{uploadDoc.isPending ? 'Uploading…' : 'Click to attach files'}</p>
-            <small>PDF, images, Word docs, CSV · up to 5&nbsp;MB each</small>
+            <small>Ticket photos, licence scans, court notices · large photos are resized for you</small>
           </div>
-          {uploadDoc.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }}>Document was not uploaded. Keep files under 5 MB.</div>}
+          {uploadDoc.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }}>Document was not uploaded. Try again with a smaller file.</div>}
         </div>
       </section>
 
