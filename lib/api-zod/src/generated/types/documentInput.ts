@@ -5,6 +5,7 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { DocumentCategory } from './documentCategory';
 
 export interface DocumentInput {
   /** @minLength 1 */
@@ -17,4 +18,5 @@ export interface DocumentInput {
      * @maxLength 8000000
      */
   dataUrl: string;
+  category?: DocumentCategory;
 }

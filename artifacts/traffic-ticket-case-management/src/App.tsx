@@ -1,14 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ClerkProvider, RedirectToSignIn, SignIn, SignUp, useAuth, useClerk, useUser } from '@clerk/react';
-import { publishableKeyFromHost } from '@clerk/react/internal';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
 import {
   Activity, AlertCircle, ArrowDownToLine, ArrowLeft, ArrowRight, BarChart3, Bell, BriefcaseBusiness,
   Building2, Calendar, CalendarClock, Camera, Car, Check, ClipboardList, Copy, Download, ExternalLink, Eye, FilePlus2,
-  FileSpreadsheet, FileText, FolderOpen, Import, LayoutDashboard, Link2, Loader2, LogOut, Mail,
-  NotebookPen, Paperclip, PenLine, Phone, Plus, Receipt, Search, Settings2, ShieldCheck, Trash2, TrendingUp,
+  FileSpreadsheet, FileText, FolderOpen, Import, KeyRound, LayoutDashboard, Link2, Loader2, LogOut, Mail,
+  NotebookPen, PenLine, Phone, Plus, Receipt, Search, Settings2, ShieldCheck, Trash2, TrendingUp,
   Upload, UserRound, Users, UsersRound, X, ReceiptText, Wallet, CalendarDays, ShieldAlert, Gavel, RefreshCw,
 } from 'lucide-react';
 import { InvoicesPage, NewInvoicePage, EditInvoicePage, InvoiceDetailPage } from '@/pages/invoices';
@@ -16,17 +14,22 @@ import { ExpensesPage, CaseExpensesPanel } from '@/pages/expenses';
 import { AppointmentsPage, UpcomingAppointmentsPanel, CaseAppointmentsPanel } from '@/pages/appointments';
 import { ConflictCheckerPage, InlineClientConflictWarning, InlineCaseConflictWarning, InlineIncidentWarning } from '@/pages/conflict-checker';
 import { TeamPage } from '@/pages/team';
+import { AuthProvider, useAuthState } from '@/lib/auth';
+import { AccountPage, SignInPage, SignUpPage } from '@/pages/auth';
+import { CaseDocuments } from '@/components/CaseDocuments';
+import { formatBytes, prepareChecked, type PreparedFile } from '@/lib/upload';
+import { CATEGORY_LABEL, missingCategories } from '@/lib/caseFile';
 import {
   AreaChart, Area, BarChart, Bar, Cell, PieChart, Pie, Tooltip, ResponsiveContainer, XAxis, YAxis, CartesianGrid, Legend,
 } from 'recharts';
 import {
-  getDocument, getGetCaseQueryKey, getGetClientQueryKey, getGetDashboardQueryKey, getGetNotificationsQueryKey,
+  getGetCaseQueryKey, getGetClientQueryKey, getGetDashboardQueryKey, getGetNotificationsQueryKey,
   getGetReportsAnalyticsQueryKey, getGetReportCollectionsQueryKey, getGetReportsSummaryQueryKey, getListCasesQueryKey, getListCaseDocumentsQueryKey, getListClientsQueryKey,
   getListSignatureRequestsQueryKey, getListTrustEntriesQueryKey, getListWorkspacesQueryKey, getExportReportQueryKey,
   getGetSignatureRecordQueryKey, getPortalView, getSignatureDocument, getSignatureRequest, signSignatureRequest, downloadPortalDocument, setWorkspaceId,
   useCommitImport, useCreateCase, useCreateClient, useCreateCourtDate, useCreateDocument, useCreateNote,
   useCreatePayment, useCreatePortalLink, useCreateSignatureRequest, useCreateTrustEntry, useCreateWorkspace,
-  useDeleteCase, useDeleteCaseNote, useDeleteClient, useDeleteCourtDate, useDeleteDocument, useDeleteSignatureRequest,
+  useDeleteCase, useDeleteCaseNote, useDeleteClient, useDeleteCourtDate, useDeleteSignatureRequest,
   useDeleteTrustEntry, useExportReport, useGetCalendarFeed, useGetCase, useGetClient, useGetDashboard, useGetMe,
   useGetNotifications, useGetReportsAnalytics, useGetReportCollections, useGetReportsSummary, useHealthCheck, useListCases, useListCaseDocuments, useListClients,
   useListSignatureRequests, useListTrustEntries, useListWorkspaces, usePreviewImport, useRegenerateCalendarFeed,
@@ -34,83 +37,15 @@ import {
   useGetSignatureRecord, useSendSignatureRequest,
 } from '@workspace/api-client-react';
 import type { Case, CaseDetail, Client, Payment, SignatureRecord } from '@workspace/api-client-react';
-import { setAuthTokenGetter } from '@workspace/api-client-react';
 import { Link, Redirect, Route, Router as WouterRouter, Switch, useLocation, useParams } from 'wouter';
 
 const queryClient = new QueryClient();
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, '');
-// The production publishable key is public by design (it ships in every
-// visitor's bundle), so embedding it is safe. Env vars still win when set,
-// keeping localhost on the pk_test development key from .env.local.
-const PROD_CLERK_PUBLISHABLE_KEY = 'pk_live_Y2xlcmsubGF3eWVyLXNvZnR3YXJlLW5pbmUudmVyY2VsLmFwcCQ';
-const rawClerkPubKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY || (import.meta.env.PROD ? PROD_CLERK_PUBLISHABLE_KEY : undefined);
-const clerkPubKey = (() => {
-  try {
-    return publishableKeyFromHost(window.location.hostname, rawClerkPubKey) || rawClerkPubKey;
-  } catch {
-    return rawClerkPubKey;
-  }
-})();
-// On vercel.app deployments Clerk runs through the app-origin proxy path
-// (vercel.app domains cannot hold DNS records), so derive it from the host —
-// no env var needed. Localhost dev uses pk_test against the real Frontend API
-// and needs no proxy.
-const clerkProxyUrl = import.meta.env.VITE_CLERK_PROXY_URL || (import.meta.env.PROD ? `https://${window.location.host}/__clerk` : undefined);
-// Seeded from the build, then corrected by /api/auth-mode before anything
-// renders: the API knows whether the deployment really runs without Clerk.
-let demoMode = !rawClerkPubKey && (import.meta.env.DEV || import.meta.env.VITE_DEMO_MODE === '1');
-// Also from /api/auth-mode: which env vars the deployment is missing, so the
-// boot problem screen can name the real cause instead of a generic timeout.
-let authMissingEnv: string[] = [];
+// Set from /api/auth/status before anything renders: a demo deployment skips
+// sign-in and shows a placeholder identity.
+let demoMode = false;
 const statuses = ['Open', 'Disclosure Requested', 'Filed', 'Resummoned', 'Awaiting Trial', 'Withdrawn', 'Resolved', 'Closed'];
 const leadSources = ['Referral', 'Website', 'Google Search', 'Google Ads', 'Meta Ads', 'AI Assistant / Chatbot', 'Walk-in', 'Repeat Client', 'Other'];
-const clerkAppearance = {
-  cssLayerName: 'clerk',
-  options: {
-    logoPlacement: 'inside' as const,
-    logoLinkUrl: basePath || '/',
-    logoImageUrl: `${window.location.origin}${basePath}/logo.svg`,
-  },
-  variables: {
-    colorPrimary: '#c95743',
-    colorForeground: '#1c2b3c',
-    colorMutedForeground: '#647080',
-    colorDanger: '#b8403f',
-    colorBackground: '#fbfaf6',
-    colorInput: '#ffffff',
-    colorInputForeground: '#1c2b3c',
-    colorNeutral: '#dfe3e5',
-    fontFamily: 'DM Sans, sans-serif',
-    borderRadius: '0.5rem',
-  },
-  elements: {
-    rootBox: 'w-full flex justify-center',
-    cardBox: 'bg-[#fbfaf6] rounded-2xl w-[440px] max-w-full overflow-hidden',
-    card: '!shadow-none !border-0 !bg-transparent !rounded-none',
-    footer: '!shadow-none !border-0 !bg-transparent !rounded-none',
-    headerTitle: 'text-[#1c2b3c]',
-    headerSubtitle: 'text-[#647080]',
-    socialButtonsBlockButtonText: 'text-[#1c2b3c]',
-    formFieldLabel: 'text-[#1c2b3c]',
-    footerActionLink: 'text-[#c95743]',
-    footerActionText: 'text-[#647080]',
-    dividerText: 'text-[#647080]',
-    identityPreviewEditButton: 'text-[#c95743]',
-    formFieldSuccessText: 'text-[#2e8f7b]',
-    alertText: 'text-[#b8403f]',
-    logoBox: 'rounded-xl',
-    logoImage: 'max-h-12',
-    socialButtonsBlockButton: 'border-[#dfe3e5]',
-    formButtonPrimary: '!bg-[#c95743] hover:!bg-[#b04836] !text-white',
-    formFieldInput: '!bg-white !border-[#dfe3e5] !text-[#1c2b3c]',
-    footerAction: 'border-t border-[#dfe3e5]',
-    dividerLine: 'bg-[#dfe3e5]',
-    alert: 'border-[#b8403f]',
-    otpCodeFieldInput: '!bg-white !border-[#dfe3e5] !text-[#1c2b3c]',
-    formFieldRow: 'gap-2',
-    main: 'bg-transparent',
-  },
-};
 const money = (value = 0) => new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD' }).format(value);
 // The API explains refusals in plain language ("Record who received the money.").
 // Show that sentence, not a generic failure line — the person at the desk can act on it.
@@ -177,55 +112,6 @@ const addDays = (iso: string, days: number) => {
   return date.toISOString().slice(0, 10);
 };
 
-// A phone photo of an offence notice is 3-8 MB. Base64 adds a third on top and
-// a single MongoDB document caps at 16 MB, so a plain camera photo either fails
-// or sits at the limit. Shrink anything large to a legible 1800px JPEG (a few
-// hundred KB) before it is stored; PDFs and small files pass through untouched.
-const SHRINK_OVER_BYTES = 600 * 1024;
-const SHRINK_MAX_EDGE = 1800;
-// The API runs as a Vercel function, which drops any request body over 4.5 MB before
-// Express sees it. Base64 adds a third, so the encoded string must stay under ~4.2 MB:
-// that is a 3.0 MB file as Explorer or a phone reports it. Photos get there by being
-// resized; a PDF cannot, so it has to be small on disk.
-const MAX_ENCODED_CHARS = 4_200_000;
-const FILE_TOO_LARGE = 'That file is too large to attach. Photos are resized for you; keep a PDF under about 3 MB.';
-type PreparedFile = { name: string; type: string; size: number; dataUrl: string };
-const readAsDataUrl = (file: File) =>
-  new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () => reject(reader.error ?? new Error('read_failed'));
-    reader.readAsDataURL(file);
-  });
-const prepareUpload = async (file: File): Promise<PreparedFile> => {
-  const raw = await readAsDataUrl(file);
-  const plain = { name: file.name, type: file.type || 'application/octet-stream', size: file.size, dataUrl: raw };
-  if (!file.type.startsWith('image/') || file.size <= SHRINK_OVER_BYTES) return plain;
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('decode_failed'));
-      el.src = raw;
-    });
-    const scale = Math.min(1, SHRINK_MAX_EDGE / Math.max(img.width, img.height));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(img.width * scale));
-    canvas.height = Math.max(1, Math.round(img.height * scale));
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return plain;
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
-    return {
-      name: `${file.name.replace(/\.[^.]+$/, '')}.jpg`,
-      type: 'image/jpeg',
-      size: Math.round((dataUrl.length * 3) / 4),
-      dataUrl,
-    };
-  } catch {
-    return plain;
-  }
-};
 const initials = (name = 'Admin') => name.split(' ').map((part) => part[0]).slice(0, 2).join('').toUpperCase();
 
 // Court date countdown helpers
@@ -258,7 +144,6 @@ type LegacyDocEntry = { name?: string; type?: string; size?: number; dataUrl?: s
 const DOCS_KEY = 'docketline_docs_v1';
 const readLegacyDocs = (): LegacyDocEntry[] => { try { return JSON.parse(localStorage.getItem(DOCS_KEY) || '[]'); } catch { return []; } };
 const clearLegacyDocs = () => localStorage.removeItem(DOCS_KEY);
-const formatBytes = (b: number) => b < 1024 ? `${b}B` : b < 1048576 ? `${(b/1024).toFixed(1)}KB` : `${(b/1048576).toFixed(1)}MB`;
 
 function StatusPill({ status }: { status?: string | null }) {
   const slug = (status || 'pending').toLowerCase().replace(/\s/g, '-');
@@ -334,27 +219,17 @@ function NavLink({ href, icon: Icon, children }: { href: string; icon: typeof La
   return <Link href={href} data-testid={`link-${href.slice(1) || 'dashboard'}`} className={`nav-link ${active ? 'active' : ''}`}><Icon /> <span>{children}</span></Link>;
 }
 
-// Identity shown in the sidebar — the signed-in Clerk user in real mode, a static
-// placeholder in demo mode (where no ClerkProvider exists to read from).
+// Identity shown in the sidebar: the signed-in account, or a placeholder in demo mode.
 function StaticIdentity({ name, role }: { name: string; role: string }) {
   return <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}><div className="admin-avatar">{initials(name)}</div><div><div style={{ fontSize: 12, fontWeight: 700 }}>{name}</div><div style={{ fontSize: 10, color: 'hsl(var(--sidebar-foreground) / .5)', marginTop: 3 }}>{role}</div></div></div>;
 }
-function ClerkIdentity({ role }: { role?: string }) {
-  const { user } = useUser();
-  const name = user?.fullName || user?.firstName || 'Admin';
-  // /api/me knows the real workspace role; Clerk metadata is only a fallback.
-  const label = role ?? (typeof user?.publicMetadata?.role === 'string' ? user.publicMetadata.role : 'Administrator');
-  return <StaticIdentity name={name} role={label} />;
-}
 function IdentityBadge({ role }: { role?: string }) {
-  return demoMode ? <StaticIdentity name="Avery McLean" role={role ?? 'Principal paralegal'} /> : <ClerkIdentity role={role} />;
-}
-function ClerkGreetingName() {
-  const { user } = useUser();
-  return <>{user?.firstName || 'there'}</>;
+  const { status } = useAuthState();
+  return <StaticIdentity name={status?.user?.name || 'Admin'} role={role ?? (demoMode ? 'Principal paralegal' : 'Administrator')} />;
 }
 function GreetingName() {
-  return demoMode ? <>Avery</> : <ClerkGreetingName />;
+  const { status } = useAuthState();
+  return <>{status?.user?.name?.split(/\s+/)[0] || 'there'}</>;
 }
 
 // Sidebar modules in the order they appear. The server decides which of these an
@@ -396,7 +271,8 @@ function AccessDenied({ message, onSignOut }: { message: string; onSignOut?: () 
 
 function Shell({ children }: { children: React.ReactNode }) {
   const health = useHealthCheck();
-  const signOut = demoMode ? undefined : useClerk().signOut;
+  const { signOut: endSession } = useAuthState();
+  const signOut = demoMode ? undefined : endSession;
   const [location, setLocation] = useLocation();
   // /api/me drives both the sidebar and the module gate. Hiding a link is a
   // courtesy; the API refuses a module whether or not the browser draws it.
@@ -410,6 +286,8 @@ function Shell({ children }: { children: React.ReactNode }) {
     : null;
   // If /api/me failed for any other reason, keep every link so a network blip
   // does not lock the desk out; the module gate waits for real data.
+  const sessionEnded = (me.error as { status?: number } | null)?.status === 401;
+  useEffect(() => { if (sessionEnded && !demoMode) window.location.assign(`${basePath}/sign-in`); }, [sessionEnded]);
   const offline = me.isError && !accessBlocked;
   const visible = me.data ? NAV_ITEMS.filter((item) => allowed.has(item.key)) : offline ? NAV_ITEMS : [];
   const home = visible[0] ?? NAV_ITEMS[0];
@@ -423,16 +301,16 @@ function Shell({ children }: { children: React.ReactNode }) {
     if (redirectingHome) setLocation(home.href);
   }, [redirectingHome, home.href, setLocation]);
   const nav = <>{visible.map(({ key, href, label, icon: Icon }) => <NavLink key={key} href={href} icon={Icon}>{label}</NavLink>)}{me.data?.canManageTeam && <NavLink href="/team" icon={Users}>Team</NavLink>}</>;
-  if (accessBlocked) return <AccessDenied message={accessBlocked} onSignOut={signOut ? () => signOut({ redirectUrl: `${basePath}/sign-in` }) : undefined} />;
+  if (accessBlocked) return <AccessDenied message={accessBlocked} onSignOut={signOut} />;
   return <div className="app-shell">
     <aside className="sidebar">
       <Link href="/" className="brand" data-testid="link-brand" style={{ color: 'inherit', textDecoration: 'none', display: 'flex', gap: 10, alignItems: 'center' }}><div className="brand-mark">TT</div><div><div className="brand-name">Docketline</div><div className="brand-sub">Ontario traffic law</div></div></Link>
       <div className="nav-label">Workspace</div><nav>{nav}</nav>
-       <div className="nav-label">Account</div><button className="nav-link" data-testid="link-sign-out" onClick={() => signOut?.({ redirectUrl: `${basePath}/sign-in` })}><LogOut /><span>Sign out</span></button>
+       <div className="nav-label">Account</div>{!demoMode && <NavLink href="/account" icon={KeyRound}>Your account</NavLink>}<button className="nav-link" data-testid="link-sign-out" onClick={() => signOut?.()}><LogOut /><span>Sign out</span></button>
       <div className="sidebar-foot"><IdentityBadge role={roleLabel} /><div style={{ display: 'flex', alignItems: 'center', gap: 7, marginTop: 14, color: 'hsl(var(--sidebar-foreground) / .5)', fontSize: 10 }}><div className="health-dot" style={{ width: 6, height: 6 }} /> {health.isError ? 'Offline mode' : health.isLoading ? 'Checking system' : 'System operational'}</div></div>
     </aside>
     <div className="main-column">
-      <div className="mobile-top"><Link href="/" data-testid="link-mobile-brand" style={{ color: 'inherit', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 9 }}><div className="brand-mark">TT</div><strong>Docketline</strong></Link><Link href="/login" data-testid="link-mobile-account" style={{ color: 'inherit' }}><UserRound size={18} /></Link></div>
+      <div className="mobile-top"><Link href="/" data-testid="link-mobile-brand" style={{ color: 'inherit', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 9 }}><div className="brand-mark">TT</div><strong>Docketline</strong></Link><Link href="/account" data-testid="link-mobile-account" style={{ color: 'inherit' }}><UserRound size={18} /></Link></div>
       <div className="mobile-nav">{nav}</div>
       <header className="topbar"><div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}><WorkspaceSwitcher /><div className="muted" style={{ fontSize: 12 }}>Ontario / <strong style={{ color: 'hsl(var(--foreground))' }}>Operations desk</strong></div></div><div style={{ display: 'flex', alignItems: 'center', gap: 14 }}><div className="health-dot" /><span className="muted" style={{ fontSize: 11 }}>{health.isError ? 'Connection issue' : 'Synced just now'}</span><NotificationsBell /><WorkspaceSettings /></div></header>
       <main className="page-wrap fade-in">{me.isLoading || redirectingHome ? <LoadingState rows={4} /> : noModules ? <EmptyState title="No modules on this account yet" copy="The workspace owner has not given this account any sidebar modules. Ask them to add what you need, then reload this page." /> : blockedModule ? <EmptyState title={`${blockedItem?.label ?? 'This module'} is not part of your access`} copy="Ask the workspace owner to grant this module to your account, then reload the page." action={<Link href={home.href} className="button button-primary" data-testid="link-module-home">Go to {home.label}</Link>} /> : children}</main>
@@ -1211,7 +1089,7 @@ function Cases() {
   useEffect(() => { setPage(1); }, [filters]);
   return <><PageHeader eyebrow="Operations / Register" title="Cases" copy="Search the docket, spot balances, and move the next matter forward." action={<Link href="/cases/new" className="button button-accent" data-testid="link-cases-new"><Plus size={16} /> New case</Link>} />
     <section className="card table-card"><div className="toolbar"><div className="input-wrap"><Search /><input className="field" data-testid="input-case-search" placeholder="Search client, phone, ticket, plate, court file, or case no." value={search} onChange={(e) => setSearch(e.target.value)} /></div><select className="select" data-testid="select-case-status" style={{ width: 145 }} value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All statuses</option>{statuses.map((item) => <option value={item} key={item}>{item}</option>)}</select><select className="select" data-testid="select-case-source" style={{ width: 145 }} value={source} onChange={(e) => setSource(e.target.value)}><option value="">All sources</option>{leadSources.map((item) => <option value={item} key={item}>{item}</option>)}</select><button className={`button ${outstanding ? 'button-accent' : 'button-ghost'}`} data-testid="button-outstanding-filter" onClick={() => setOutstanding((value) => !value)}><Receipt size={14} /> Outstanding</button><select className="select" data-testid="select-case-sort" style={{ width: 145 }} value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}><option value="updatedAt">Recently updated</option><option value="balanceOwing">Balance owing</option><option value="nextFollowUpDate">Follow-up date</option></select></div>
-      {cases.isLoading ? <LoadingState rows={7} /> : cases.isError ? <ErrorState onRetry={() => cases.refetch()} /> : rows.length === 0 ? <EmptyState title="No cases found" copy="Try a different search or clear your filters." action={<button className="button button-ghost" data-testid="button-clear-case-filters" onClick={() => { setSearch(''); setStatus(''); setSource(''); setOutstanding(false); setPage(1); }}>Clear filters</button>} /> : <div className="table-scroll"><table className="data-table"><thead><tr><th>Case</th><th>Client</th><th>Status</th><th>Next follow-up</th><th>Fee</th><th>Balance</th><th>Updated</th><th /></tr></thead><tbody>{rows.map((item) => <tr key={item.id} data-testid={`row-case-${item.id}`}><td><Link href={`/cases/${item.id}`} className="data-link mono" data-testid={`link-case-${item.id}`}>#{item.caseNumber}</Link><div className="muted mono" style={{ marginTop: 4 }}>{item.ticketNumber || 'No ticket no.'}</div></td><td><Link href={`/cases/${item.id}`} className="data-link" data-testid={`link-client-case-${item.id}`}>{item.clientName}</Link><div className="muted" style={{ marginTop: 4 }}>{item.offenceDescription || item.statuteCode || 'Traffic matter'}</div></td><td><StatusPill status={item.status} /></td><td className="mono">{compactDate(item.nextFollowUpDate)}</td><td className="mono">{money(item.totalFee)}</td><td className="mono" style={{ color: item.balanceOwing > 0 ? 'hsl(var(--accent))' : 'hsl(var(--chart-2))' }}>{money(item.balanceOwing)}</td><td className="muted mono">{compactDate(item.updatedAt)}</td><td><Link href={`/cases/${item.id}`} className="button button-ghost" data-testid={`button-open-case-${item.id}`} style={{ minHeight: 28, padding: '0 8px' }}>Open</Link></td></tr>)}</tbody></table></div>}
+      {cases.isLoading ? <LoadingState rows={7} /> : cases.isError ? <ErrorState onRetry={() => cases.refetch()} /> : rows.length === 0 ? <EmptyState title="No cases found" copy="Try a different search or clear your filters." action={<button className="button button-ghost" data-testid="button-clear-case-filters" onClick={() => { setSearch(''); setStatus(''); setSource(''); setOutstanding(false); setPage(1); }}>Clear filters</button>} /> : <div className="table-scroll"><table className="data-table"><thead><tr><th>Case</th><th>Client</th><th>Status</th><th>Next follow-up</th><th>Fee</th><th>Balance</th><th>Updated</th><th /></tr></thead><tbody>{rows.map((item) => <tr key={item.id} data-testid={`row-case-${item.id}`}><td><Link href={`/cases/${item.id}`} className="data-link mono" data-testid={`link-case-${item.id}`}>#{item.caseNumber}</Link><div className="muted mono" style={{ marginTop: 4 }}>{item.ticketNumber || 'No ticket no.'}</div></td><td><Link href={`/cases/${item.id}`} className="data-link" data-testid={`link-client-case-${item.id}`}>{item.clientName}</Link><div className="muted" style={{ marginTop: 4 }}>{item.offenceDescription || item.statuteCode || 'Traffic matter'}</div></td><td><StatusPill status={item.status} />{(() => { const gaps = item.documentCategories ? missingCategories(item, item.documentCategories) : []; return gaps.length ? <div className="casefile-missing" data-testid={`text-missing-docs-${item.id}`} title={`Missing: ${gaps.map((key) => CATEGORY_LABEL[key]).join(', ')}`}>Missing {gaps.length === 1 ? CATEGORY_LABEL[gaps[0]].toLowerCase() : `${gaps.length} papers`}</div> : null; })()}</td><td className="mono">{compactDate(item.nextFollowUpDate)}</td><td className="mono">{money(item.totalFee)}</td><td className="mono" style={{ color: item.balanceOwing > 0 ? 'hsl(var(--accent))' : 'hsl(var(--chart-2))' }}>{money(item.balanceOwing)}</td><td className="muted mono">{compactDate(item.updatedAt)}</td><td><Link href={`/cases/${item.id}`} className="button button-ghost" data-testid={`button-open-case-${item.id}`} style={{ minHeight: 28, padding: '0 8px' }}>Open</Link></td></tr>)}</tbody></table></div>}
       <PaginationControls page={cases.data?.page ?? 1} pageSize={cases.data?.pageSize ?? PAGE_SIZE} total={cases.data?.total ?? 0} onPageChange={setPage} />
     </section>
   </>;
@@ -1228,59 +1106,63 @@ function ClientForm({ onCreated }: { onCreated: (client: Client) => void }) {
 // The paper a traffic file actually starts with: the notice, the licence, and
 // proof the matter was filed. Each slot is one tap on a phone.
 const ATTACH_SLOTS = [
-  { key: 'ticket', label: 'Ticket copy', hint: 'Offence notice photo or scan' },
-  { key: 'licence', label: "Driver's licence", hint: 'Front of the licence' },
-  { key: 'filing', label: 'Court filing confirmation', hint: 'Proof the matter was filed' },
+  { key: 'ticket', label: 'Ticket / summons', hint: 'Front and back of the offence notice', category: 'ticket' },
+  { key: 'licence', label: "Driver's licence", hint: 'Front and back', category: 'licence' },
+  { key: 'photo_id', label: 'Photo ID', hint: 'Passport, health card or other ID', category: 'photo_id' },
+  { key: 'other', label: 'Other paperwork', hint: 'Suspension notice, ownership, insurance — sorted by name', category: null },
 ] as const;
 type AttachKey = (typeof ATTACH_SLOTS)[number]['key'];
+const NO_ATTACHMENTS: Record<AttachKey, PreparedFile[]> = { ticket: [], licence: [], photo_id: [], other: [] };
 
-function PhotoSlot({ slot, file, busy, onPick, onClear }: {
+function PhotoSlot({ slot, files, busy, onPick, onRemove }: {
   slot: (typeof ATTACH_SLOTS)[number];
-  file: PreparedFile | null;
+  files: PreparedFile[];
   busy: boolean;
-  onPick: (file: File) => void;
-  onClear: () => void;
+  onPick: (files: File[]) => void;
+  onRemove: (index: number) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const cameraRef = useRef<HTMLInputElement>(null);
+  const take = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(e.target.files ?? []);
+    if (picked.length) onPick(picked);
+    e.target.value = '';
+  };
   return (
-    <div className={`attach-slot${file ? ' attach-slot-filled' : ''}`} data-testid={`attach-${slot.key}`}>
-      <input
-        ref={inputRef}
-        type="file"
-        accept="image/*,application/pdf"
-        style={{ display: 'none' }}
-        data-testid={`input-attach-${slot.key}`}
-        onChange={(e) => {
-          const picked = e.target.files?.[0];
-          if (picked) onPick(picked);
-          if (inputRef.current) inputRef.current.value = '';
-        }}
-      />
+    <div
+      className={`attach-slot${files.length ? ' attach-slot-filled' : ''}`}
+      data-testid={`attach-${slot.key}`}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => { e.preventDefault(); const dropped = Array.from(e.dataTransfer.files); if (dropped.length) onPick(dropped); }}
+    >
+      <input ref={inputRef} type="file" multiple accept="image/*,application/pdf" hidden data-testid={`input-attach-${slot.key}`} onChange={take} />
+      <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden data-testid={`input-camera-${slot.key}`} onChange={take} />
       <div className="attach-slot-head">
         <span className="attach-slot-label">{slot.label}</span>
-        {file && (
-          <button type="button" className="attach-clear" data-testid={`button-clear-attach-${slot.key}`} onClick={onClear} aria-label={`Remove ${slot.label}`}>
-            <X size={12} />
-          </button>
-        )}
+        {files.length > 0 && <span className="casefile-badge casefile-badge-have"><Check size={11} /> {files.length}</span>}
       </div>
-      {file ? (
-        <div className="attach-slot-file">
+      {files.length === 0 && <div className="attach-slot-hint">{slot.hint}</div>}
+      {files.map((file, index) => (
+        <div className="attach-slot-file" key={`${file.name}-${index}`}>
           {file.type.startsWith('image/') ? <img src={file.dataUrl} alt={slot.label} /> : <FileText size={20} />}
           <div className="attach-slot-meta">
             {file.name}
             <span>{formatBytes(file.size)}</span>
           </div>
-        </div>
-      ) : (
-        <>
-          <div className="attach-slot-hint">{slot.hint}</div>
-          <button type="button" className="attach-slot-add" disabled={busy} data-testid={`button-attach-${slot.key}`} onClick={() => inputRef.current?.click()}>
-            {busy ? <Loader2 className="animate-spin" size={14} /> : <Camera size={14} />}
-            {busy ? 'Preparing…' : 'Add photo or PDF'}
+          <button type="button" className="attach-clear" data-testid={`button-clear-attach-${slot.key}-${index}`} onClick={() => onRemove(index)} aria-label={`Remove ${file.name}`}>
+            <X size={12} />
           </button>
-        </>
-      )}
+        </div>
+      ))}
+      <div className="casefile-slot-actions">
+        <button type="button" className="attach-slot-add" disabled={busy} data-testid={`button-attach-${slot.key}`} onClick={() => inputRef.current?.click()}>
+          {busy ? <Loader2 className="animate-spin" size={14} /> : <Upload size={14} />}
+          {busy ? 'Preparing…' : files.length ? 'Add page' : 'Upload'}
+        </button>
+        <button type="button" className="attach-slot-add casefile-add-icon" disabled={busy} data-testid={`button-camera-attach-${slot.key}`} aria-label={`Photograph ${slot.label}`} title="Take a photo" onClick={() => cameraRef.current?.click()}>
+          <Camera size={14} />
+        </button>
+      </div>
     </div>
   );
 }
@@ -1291,7 +1173,7 @@ function NewCase() {
   const create = useCreateCase();
   const uploadDoc = useCreateDocument();
   const courtDate = useCreateCourtDate();
-  const [attachments, setAttachments] = useState<Record<AttachKey, PreparedFile | null>>({ ticket: null, licence: null, filing: null });
+  const [attachments, setAttachments] = useState<Record<AttachKey, PreparedFile[]>>(NO_ATTACHMENTS);
   const [attachBusy, setAttachBusy] = useState<AttachKey | ''>('');
   const [attachError, setAttachError] = useState('');
   const [firstCourtDate, setFirstCourtDate] = useState('');
@@ -1313,24 +1195,19 @@ function NewCase() {
     }
   }, [form.offenceDate, deadlineTouched]);
 
-  const pickAttachment = async (key: AttachKey, file: File) => {
-    if (file.size > 12 * 1024 * 1024) {
-      setAttachError('That file is over 12 MB — photograph the page again or scan it smaller.');
-      return;
-    }
+  const pickAttachment = async (key: AttachKey, files: File[]) => {
     setAttachError('');
     setAttachBusy(key);
+    const errors: string[] = [];
     try {
-      const prepared = await prepareUpload(file);
-      if (prepared.dataUrl.length > MAX_ENCODED_CHARS) {
-        setAttachError(FILE_TOO_LARGE);
-        return;
+      for (const file of files) {
+        const result = await prepareChecked(file);
+        if ('error' in result) { errors.push(result.error); continue; }
+        setAttachments((current) => ({ ...current, [key]: [...current[key], result.file] }));
       }
-      setAttachments((current) => ({ ...current, [key]: prepared }));
-    } catch {
-      setAttachError('That file could not be read. Try another photo or a PDF.');
     } finally {
       setAttachBusy('');
+      if (errors.length) setAttachError(errors.join(' '));
     }
   };
 
@@ -1339,13 +1216,13 @@ function NewCase() {
   const saveIntakeFiles = async (caseId: string) => {
     setSaveWarning('');
     for (const slot of ATTACH_SLOTS) {
-      const file = attachments[slot.key];
-      if (!file) continue;
-      setSavingFiles(`Uploading ${slot.label.toLowerCase()}…`);
-      try {
-        await uploadDoc.mutateAsync({ id: caseId, data: { name: `${slot.label} — ${file.name}`, type: file.type, size: file.size, dataUrl: file.dataUrl } });
-      } catch {
-        setSaveWarning('The case was saved, but some attachments did not upload. Add them from the case page.');
+      for (const file of attachments[slot.key]) {
+        setSavingFiles(`Uploading ${slot.label.toLowerCase()}…`);
+        try {
+          await uploadDoc.mutateAsync({ id: caseId, data: { name: file.name, type: file.type, size: file.size, dataUrl: file.dataUrl, ...(slot.category ? { category: slot.category } : {}) } });
+        } catch {
+          setSaveWarning('The case was saved, but some attachments did not upload. Add them from the case page.');
+        }
       }
     }
     if (firstCourtDate) {
@@ -1362,7 +1239,7 @@ function NewCase() {
   if (clients.isLoading) return <><PageHeader eyebrow="Operations / Intake" title="New case" /><LoadingState rows={5} /></>;
   return <><PageHeader eyebrow="Operations / Intake" title="Open a new matter" copy="Start with the client, then capture only what the docket needs to move." action={<Link href="/cases" className="button button-ghost" data-testid="link-cancel-intake"><ArrowLeft size={15} /> Cancel</Link>} />
     {(!clients.data?.data?.length && !createdClient) || showClient ? <div style={{ marginBottom: 18 }}><ClientForm onCreated={(client) => { setCreatedClient(client); setSelectedClient(client.id); setShowClient(false); }} /></div> : null}
-    <section className="card detail-card"><div className="section-title">Case intake</div><div className="section-kicker">Client, ticket, court date and the paperwork. Everything else can wait.</div><div className="form-grid" style={{ marginTop: 20 }}><div className="form-field full"><label className="form-label">Client</label><div style={{ display: 'flex', gap: 8 }}><select className="select" data-testid="select-intake-client" value={selectedClient} onChange={(e) => setSelectedClient(e.target.value)}><option value="">Select a client</option>{(clients.data?.data || []).map((client) => <option value={client.id} key={client.id}>{client.fullName}</option>)}</select>{!showClient && <button className="button button-ghost" data-testid="button-add-intake-client" onClick={() => setShowClient(true)}><Plus size={15} /> New client</button>}</div></div><div className="form-field"><label className="form-label">Intake date</label><input className="field" type="date" data-testid="input-intake-date" value={form.intakeDate} onChange={(e) => set('intakeDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Offence date</label><input className="field" type="date" data-testid="input-offence-date" value={form.offenceDate} onChange={(e) => set('offenceDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Ticket number</label><input className="field" data-testid="input-ticket-number" value={form.ticketNumber} onChange={(e) => set('ticketNumber', e.target.value)} placeholder="e.g. T12345678" /></div><div className="form-field"><label className="form-label">Statute code</label><input className="field" data-testid="input-statute-code" value={form.statuteCode} onChange={(e) => set('statuteCode', e.target.value)} placeholder="HTA 128" /></div><div className="form-field full"><InlineCaseConflictWarning ticketNumber={form.ticketNumber} statuteCode={form.statuteCode} clientId={selectedClient || undefined} /></div><div className="form-field full"><InlineIncidentWarning offenceDate={form.offenceDate} ticketNumber={form.ticketNumber} officerName={form.officerName} officerBadgeNumber={form.officerBadgeNumber} offenceLocation={form.offenceLocation} clientId={selectedClient || undefined} /></div><div className="form-field full"><label className="form-label">Offence description</label><input className="field" data-testid="input-offence-description" value={form.offenceDescription} onChange={(e) => set('offenceDescription', e.target.value)} placeholder="Driving while under suspension" /></div><div className="form-field"><label className="form-label">Response deadline <span className="muted">(15 days)</span></label><input className="field" type="date" data-testid="input-response-deadline" value={form.responseDeadline} onChange={(e) => { setDeadlineTouched(true); set('responseDeadline', e.target.value); }} /></div><div className="form-field"><label className="form-label">Court location</label><input className="field" data-testid="input-court-location" value={form.courtLocation} onChange={(e) => set('courtLocation', e.target.value)} /></div><div className="form-field"><label className="form-label">Status</label><select className="select" data-testid="select-intake-status" value={form.status} onChange={(e) => set('status', e.target.value)}>{statuses.map((item) => <option key={item}>{item}</option>)}</select></div><div className="form-field"><label className="form-label">Total fee (CAD)</label><input className="field" type="number" min="0" data-testid="input-total-fee" value={form.totalFee} onChange={(e) => set('totalFee', e.target.value)} placeholder="1250" /></div><div className="form-field"><label className="form-label">Next follow-up</label><input className="field" type="date" data-testid="input-next-followup" value={form.nextFollowUpDate} onChange={(e) => set('nextFollowUpDate', e.target.value)} /></div><div className="form-field"><label className="form-label">First court date <span className="muted">(optional)</span></label><input className="field" type="date" data-testid="input-first-court-date" value={firstCourtDate} onChange={(e) => setFirstCourtDate(e.target.value)} /></div><div className="form-field full"><label className="form-label">First note <span className="muted">(optional)</span></label><textarea className="textarea" data-testid="input-first-note" value={form.firstNote} onChange={(e) => set('firstNote', e.target.value)} placeholder="What should you remember when you return to this file?" /></div></div><div className="intake-step"><span className="intake-step-num"><Camera size={11} /></span><div><div className="intake-step-title">Paperwork</div><div className="intake-step-sub">Photograph the pages you were handed. They attach to the file the moment it opens.</div></div></div><div className="attach-grid">{ATTACH_SLOTS.map((slot) => <PhotoSlot key={slot.key} slot={slot} file={attachments[slot.key]} busy={attachBusy === slot.key} onPick={(file) => pickAttachment(slot.key, file)} onClear={() => setAttachments((current) => ({ ...current, [slot.key]: null }))} />)}</div><div className="attach-note">Plate, licence number and officer details are printed on the ticket — they travel with the photo, so there is nothing to type.</div>{attachError && <div className="intake-warn">{attachError}</div>}<details className="intake-extra" data-testid="details-intake-extended"><summary>Add ticket, vehicle, driver, court &amp; fee details (optional)</summary><div className="form-grid" style={{ marginTop: 14 }}><div className="form-field full"><div className="form-label" style={{ textTransform: 'uppercase', letterSpacing: '.07em', fontSize: 10 }}>Ticket &amp; officer</div></div><div className="form-field"><label className="form-label">Issuing agency</label><input className="field" data-testid="input-citation-agency" value={form.citationIssuingAgency} onChange={(e) => set('citationIssuingAgency', e.target.value)} placeholder="Peel Regional Police" /></div><div className="form-field"><label className="form-label">Officer name</label><input className="field" data-testid="input-officer-name" value={form.officerName} onChange={(e) => set('officerName', e.target.value)} placeholder="Const. J. Whitfield" /></div><div className="form-field"><label className="form-label">Badge number</label><input className="field" data-testid="input-officer-badge" value={form.officerBadgeNumber} onChange={(e) => set('officerBadgeNumber', e.target.value)} /></div><div className="form-field"><label className="form-label">Offence location</label><input className="field" data-testid="input-offence-location" value={form.offenceLocation} onChange={(e) => set('offenceLocation', e.target.value)} placeholder="Hwy 410 @ Courtneypark" /></div><div className="form-field full"><div className="form-label" style={{ textTransform: 'uppercase', letterSpacing: '.07em', fontSize: 10, marginTop: 6 }}>Vehicle &amp; speed</div></div><div className="form-field"><label className="form-label">Speed alleged</label><input className="field" type="number" data-testid="input-speed-alleged" value={form.speedAlleged} onChange={(e) => set('speedAlleged', e.target.value)} /></div><div className="form-field"><label className="form-label">Speed limit</label><input className="field" type="number" data-testid="input-speed-limit" value={form.speedLimit} onChange={(e) => set('speedLimit', e.target.value)} /></div><div className="form-field"><label className="form-label">Speed unit</label><select className="select" data-testid="select-speed-unit" value={form.speedUnit} onChange={(e) => set('speedUnit', e.target.value)}><option>km/h</option><option>mph</option></select></div><div className="form-field"><label className="form-label">Licence plate</label><input className="field" data-testid="input-licence-plate" value={form.licencePlate} onChange={(e) => set('licencePlate', e.target.value)} placeholder="DHD P231" /></div><div className="form-field"><label className="form-label">Plate region</label><input className="field" data-testid="input-plate-region" value={form.licencePlateRegion} onChange={(e) => set('licencePlateRegion', e.target.value)} /></div><div className="form-field"><label className="form-label">Make</label><input className="field" data-testid="input-vehicle-make" value={form.vehicleMake} onChange={(e) => set('vehicleMake', e.target.value)} placeholder="Honda" /></div><div className="form-field"><label className="form-label">Model</label><input className="field" data-testid="input-vehicle-model" value={form.vehicleModel} onChange={(e) => set('vehicleModel', e.target.value)} placeholder="Civic" /></div><div className="form-field"><label className="form-label">Year</label><input className="field" type="number" data-testid="input-vehicle-year" value={form.vehicleYear} onChange={(e) => set('vehicleYear', e.target.value)} placeholder="2023" /></div><div className="form-field"><label className="form-label">Colour</label><input className="field" data-testid="input-vehicle-colour" value={form.vehicleColour} onChange={(e) => set('vehicleColour', e.target.value)} /></div><div className="form-field"><label className="form-label">VIN</label><input className="field" data-testid="input-vehicle-vin" value={form.vehicleVIN} onChange={(e) => set('vehicleVIN', e.target.value)} /></div><div className="form-field full"><div className="form-label" style={{ textTransform: 'uppercase', letterSpacing: '.07em', fontSize: 10, marginTop: 6 }}>Driver's licence</div></div><div className="form-field"><label className="form-label">Driver&apos;s licence no.</label><input className="field" data-testid="input-dl-number" value={form.driversLicenceNumber} onChange={(e) => set('driversLicenceNumber', e.target.value)} placeholder="P0606 59409 30610" /></div><div className="form-field"><label className="form-label">Licence region</label><input className="field" data-testid="input-dl-region" value={form.driversLicenceRegion} onChange={(e) => set('driversLicenceRegion', e.target.value)} /></div><div className="form-field"><label className="form-label">Licence expiry</label><input className="field" type="date" data-testid="input-dl-expiry" value={form.driversLicenceExpiry} onChange={(e) => set('driversLicenceExpiry', e.target.value)} /></div><div className="form-field full"><div className="form-label" style={{ textTransform: 'uppercase', letterSpacing: '.07em', fontSize: 10, marginTop: 6 }}>Court</div></div><div className="form-field"><label className="form-label">Court file no.</label><input className="field" data-testid="input-court-file" value={form.courtFileNumber} onChange={(e) => set('courtFileNumber', e.target.value)} placeholder="CF-26-009871" /></div><div className="form-field"><label className="form-label">Room</label><input className="field" data-testid="input-court-room" value={form.courtRoomNumber} onChange={(e) => set('courtRoomNumber', e.target.value)} /></div><div className="form-field"><label className="form-label">Jurisdiction</label><input className="field" data-testid="input-court-jurisdiction" value={form.courtJurisdiction} onChange={(e) => set('courtJurisdiction', e.target.value)} placeholder="Brampton" /></div><div className="form-field"><label className="form-label">Hearing type</label><input className="field" data-testid="input-hearing-type" value={form.hearingType} onChange={(e) => set('hearingType', e.target.value)} placeholder="Trial" /></div><div className="form-field"><label className="form-label">Part type</label><input className="field" data-testid="input-part-type" value={form.partType} onChange={(e) => set('partType', e.target.value)} placeholder="Part I" /></div><div className="form-field full"><div className="form-label" style={{ textTransform: 'uppercase', letterSpacing: '.07em', fontSize: 10, marginTop: 6 }}>Fees, retainer &amp; workflow</div></div><div className="form-field"><label className="form-label">Retainer amount</label><input className="field" type="number" data-testid="input-retainer-amount" value={form.retainerAmount} onChange={(e) => set('retainerAmount', e.target.value)} /></div><div className="form-field"><label className="form-label">Retainer paid date</label><input className="field" type="date" data-testid="input-retainer-paid" value={form.retainerPaidDate} onChange={(e) => set('retainerPaidDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Set fine</label><input className="field" type="number" data-testid="input-set-fine" value={form.setFine} onChange={(e) => set('setFine', e.target.value)} /></div><div className="form-field"><label className="form-label">Victim surcharge</label><input className="field" type="number" data-testid="input-victim-surcharge" value={form.victimSurcharge} onChange={(e) => set('victimSurcharge', e.target.value)} /></div><div className="form-field"><label className="form-label">Disbursements</label><input className="field" type="number" data-testid="input-disbursements" value={form.disbursements} onChange={(e) => set('disbursements', e.target.value)} /></div><div className="form-field"><label className="form-label">Priority</label><select className="select" data-testid="select-priority" value={form.priority} onChange={(e) => set('priority', e.target.value)}>{['Low', 'Normal', 'High', 'Urgent'].map((p) => <option key={p}>{p}</option>)}</select></div><div className="form-field"><label className="form-label">Assigned to</label><input className="field" data-testid="input-assigned-to" value={form.assignedTo} onChange={(e) => set('assignedTo', e.target.value)} /></div><div className="form-field"><label className="form-label">Tags <span className="muted">(comma separated)</span></label><input className="field" data-testid="input-tags" value={form.tags} onChange={(e) => set('tags', e.target.value)} placeholder="speeding, trial" /></div><div className="form-field"><label className="form-label">Disclosure requested</label><input className="field" type="date" data-testid="input-disclosure-requested" value={form.disclosureRequestedDate} onChange={(e) => set('disclosureRequestedDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Disclosure received</label><input className="field" type="date" data-testid="input-disclosure-received" value={form.disclosureReceivedDate} onChange={(e) => set('disclosureReceivedDate', e.target.value)} /></div></div></details>{saveWarning && <div className="intake-warn">{saveWarning}</div>}{create.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 12, marginTop: 15 }}>Case could not be created. Check the required fields and try again.</div>}<div className="form-actions"><span className="intake-progress">{savingFiles}</span><Link href="/cases" className="button button-ghost" data-testid="button-cancel-case">Cancel</Link><button className="button button-accent" data-testid="button-create-case" disabled={create.isPending || !!savingFiles || !selectedClient || !form.offenceDate || !form.totalFee} onClick={submit}>{create.isPending ? <Loader2 className="animate-spin" size={15} /> : <FilePlus2 size={15} />} Open case</button></div></section>
+    <section className="card detail-card"><div className="section-title">Case intake</div><div className="section-kicker">Client, ticket, court date and the paperwork. Everything else can wait.</div><div className="form-grid" style={{ marginTop: 20 }}><div className="form-field full"><label className="form-label">Client</label><div style={{ display: 'flex', gap: 8 }}><select className="select" data-testid="select-intake-client" value={selectedClient} onChange={(e) => setSelectedClient(e.target.value)}><option value="">Select a client</option>{(clients.data?.data || []).map((client) => <option value={client.id} key={client.id}>{client.fullName}</option>)}</select>{!showClient && <button className="button button-ghost" data-testid="button-add-intake-client" onClick={() => setShowClient(true)}><Plus size={15} /> New client</button>}</div></div><div className="form-field"><label className="form-label">Intake date</label><input className="field" type="date" data-testid="input-intake-date" value={form.intakeDate} onChange={(e) => set('intakeDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Offence date</label><input className="field" type="date" data-testid="input-offence-date" value={form.offenceDate} onChange={(e) => set('offenceDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Ticket number</label><input className="field" data-testid="input-ticket-number" value={form.ticketNumber} onChange={(e) => set('ticketNumber', e.target.value)} placeholder="e.g. T12345678" /></div><div className="form-field"><label className="form-label">Statute code</label><input className="field" data-testid="input-statute-code" value={form.statuteCode} onChange={(e) => set('statuteCode', e.target.value)} placeholder="HTA 128" /></div><div className="form-field full"><InlineCaseConflictWarning ticketNumber={form.ticketNumber} statuteCode={form.statuteCode} clientId={selectedClient || undefined} /></div><div className="form-field full"><InlineIncidentWarning offenceDate={form.offenceDate} ticketNumber={form.ticketNumber} officerName={form.officerName} officerBadgeNumber={form.officerBadgeNumber} offenceLocation={form.offenceLocation} clientId={selectedClient || undefined} /></div><div className="form-field full"><label className="form-label">Offence description</label><input className="field" data-testid="input-offence-description" value={form.offenceDescription} onChange={(e) => set('offenceDescription', e.target.value)} placeholder="Driving while under suspension" /></div><div className="form-field"><label className="form-label">Response deadline <span className="muted">(15 days)</span></label><input className="field" type="date" data-testid="input-response-deadline" value={form.responseDeadline} onChange={(e) => { setDeadlineTouched(true); set('responseDeadline', e.target.value); }} /></div><div className="form-field"><label className="form-label">Court location</label><input className="field" data-testid="input-court-location" value={form.courtLocation} onChange={(e) => set('courtLocation', e.target.value)} /></div><div className="form-field"><label className="form-label">Status</label><select className="select" data-testid="select-intake-status" value={form.status} onChange={(e) => set('status', e.target.value)}>{statuses.map((item) => <option key={item}>{item}</option>)}</select></div><div className="form-field"><label className="form-label">Total fee (CAD)</label><input className="field" type="number" min="0" data-testid="input-total-fee" value={form.totalFee} onChange={(e) => set('totalFee', e.target.value)} placeholder="1250" /></div><div className="form-field"><label className="form-label">Next follow-up</label><input className="field" type="date" data-testid="input-next-followup" value={form.nextFollowUpDate} onChange={(e) => set('nextFollowUpDate', e.target.value)} /></div><div className="form-field"><label className="form-label">First court date <span className="muted">(optional)</span></label><input className="field" type="date" data-testid="input-first-court-date" value={firstCourtDate} onChange={(e) => setFirstCourtDate(e.target.value)} /></div><div className="form-field full"><label className="form-label">First note <span className="muted">(optional)</span></label><textarea className="textarea" data-testid="input-first-note" value={form.firstNote} onChange={(e) => set('firstNote', e.target.value)} placeholder="What should you remember when you return to this file?" /></div></div><div className="intake-step"><span className="intake-step-num"><Camera size={11} /></span><div><div className="intake-step-title">Paperwork</div><div className="intake-step-sub">Photograph the pages you were handed. They attach to the file the moment it opens.</div></div></div><div className="attach-grid">{ATTACH_SLOTS.map((slot) => <PhotoSlot key={slot.key} slot={slot} files={attachments[slot.key]} busy={attachBusy === slot.key} onPick={(files) => pickAttachment(slot.key, files)} onRemove={(index) => setAttachments((current) => ({ ...current, [slot.key]: current[slot.key].filter((_, i) => i !== index) }))} />)}</div><div className="attach-note">Plate, licence number and officer details are printed on the ticket — they travel with the photo, so there is nothing to type.</div>{attachError && <div className="intake-warn">{attachError}</div>}<details className="intake-extra" data-testid="details-intake-extended"><summary>Add ticket, vehicle, driver, court &amp; fee details (optional)</summary><div className="form-grid" style={{ marginTop: 14 }}><div className="form-field full"><div className="form-label" style={{ textTransform: 'uppercase', letterSpacing: '.07em', fontSize: 10 }}>Ticket &amp; officer</div></div><div className="form-field"><label className="form-label">Issuing agency</label><input className="field" data-testid="input-citation-agency" value={form.citationIssuingAgency} onChange={(e) => set('citationIssuingAgency', e.target.value)} placeholder="Peel Regional Police" /></div><div className="form-field"><label className="form-label">Officer name</label><input className="field" data-testid="input-officer-name" value={form.officerName} onChange={(e) => set('officerName', e.target.value)} placeholder="Const. J. Whitfield" /></div><div className="form-field"><label className="form-label">Badge number</label><input className="field" data-testid="input-officer-badge" value={form.officerBadgeNumber} onChange={(e) => set('officerBadgeNumber', e.target.value)} /></div><div className="form-field"><label className="form-label">Offence location</label><input className="field" data-testid="input-offence-location" value={form.offenceLocation} onChange={(e) => set('offenceLocation', e.target.value)} placeholder="Hwy 410 @ Courtneypark" /></div><div className="form-field full"><div className="form-label" style={{ textTransform: 'uppercase', letterSpacing: '.07em', fontSize: 10, marginTop: 6 }}>Vehicle &amp; speed</div></div><div className="form-field"><label className="form-label">Speed alleged</label><input className="field" type="number" data-testid="input-speed-alleged" value={form.speedAlleged} onChange={(e) => set('speedAlleged', e.target.value)} /></div><div className="form-field"><label className="form-label">Speed limit</label><input className="field" type="number" data-testid="input-speed-limit" value={form.speedLimit} onChange={(e) => set('speedLimit', e.target.value)} /></div><div className="form-field"><label className="form-label">Speed unit</label><select className="select" data-testid="select-speed-unit" value={form.speedUnit} onChange={(e) => set('speedUnit', e.target.value)}><option>km/h</option><option>mph</option></select></div><div className="form-field"><label className="form-label">Licence plate</label><input className="field" data-testid="input-licence-plate" value={form.licencePlate} onChange={(e) => set('licencePlate', e.target.value)} placeholder="DHD P231" /></div><div className="form-field"><label className="form-label">Plate region</label><input className="field" data-testid="input-plate-region" value={form.licencePlateRegion} onChange={(e) => set('licencePlateRegion', e.target.value)} /></div><div className="form-field"><label className="form-label">Make</label><input className="field" data-testid="input-vehicle-make" value={form.vehicleMake} onChange={(e) => set('vehicleMake', e.target.value)} placeholder="Honda" /></div><div className="form-field"><label className="form-label">Model</label><input className="field" data-testid="input-vehicle-model" value={form.vehicleModel} onChange={(e) => set('vehicleModel', e.target.value)} placeholder="Civic" /></div><div className="form-field"><label className="form-label">Year</label><input className="field" type="number" data-testid="input-vehicle-year" value={form.vehicleYear} onChange={(e) => set('vehicleYear', e.target.value)} placeholder="2023" /></div><div className="form-field"><label className="form-label">Colour</label><input className="field" data-testid="input-vehicle-colour" value={form.vehicleColour} onChange={(e) => set('vehicleColour', e.target.value)} /></div><div className="form-field"><label className="form-label">VIN</label><input className="field" data-testid="input-vehicle-vin" value={form.vehicleVIN} onChange={(e) => set('vehicleVIN', e.target.value)} /></div><div className="form-field full"><div className="form-label" style={{ textTransform: 'uppercase', letterSpacing: '.07em', fontSize: 10, marginTop: 6 }}>Driver's licence</div></div><div className="form-field"><label className="form-label">Driver&apos;s licence no.</label><input className="field" data-testid="input-dl-number" value={form.driversLicenceNumber} onChange={(e) => set('driversLicenceNumber', e.target.value)} placeholder="P0606 59409 30610" /></div><div className="form-field"><label className="form-label">Licence region</label><input className="field" data-testid="input-dl-region" value={form.driversLicenceRegion} onChange={(e) => set('driversLicenceRegion', e.target.value)} /></div><div className="form-field"><label className="form-label">Licence expiry</label><input className="field" type="date" data-testid="input-dl-expiry" value={form.driversLicenceExpiry} onChange={(e) => set('driversLicenceExpiry', e.target.value)} /></div><div className="form-field full"><div className="form-label" style={{ textTransform: 'uppercase', letterSpacing: '.07em', fontSize: 10, marginTop: 6 }}>Court</div></div><div className="form-field"><label className="form-label">Court file no.</label><input className="field" data-testid="input-court-file" value={form.courtFileNumber} onChange={(e) => set('courtFileNumber', e.target.value)} placeholder="CF-26-009871" /></div><div className="form-field"><label className="form-label">Room</label><input className="field" data-testid="input-court-room" value={form.courtRoomNumber} onChange={(e) => set('courtRoomNumber', e.target.value)} /></div><div className="form-field"><label className="form-label">Jurisdiction</label><input className="field" data-testid="input-court-jurisdiction" value={form.courtJurisdiction} onChange={(e) => set('courtJurisdiction', e.target.value)} placeholder="Brampton" /></div><div className="form-field"><label className="form-label">Hearing type</label><input className="field" data-testid="input-hearing-type" value={form.hearingType} onChange={(e) => set('hearingType', e.target.value)} placeholder="Trial" /></div><div className="form-field"><label className="form-label">Part type</label><input className="field" data-testid="input-part-type" value={form.partType} onChange={(e) => set('partType', e.target.value)} placeholder="Part I" /></div><div className="form-field full"><div className="form-label" style={{ textTransform: 'uppercase', letterSpacing: '.07em', fontSize: 10, marginTop: 6 }}>Fees, retainer &amp; workflow</div></div><div className="form-field"><label className="form-label">Retainer amount</label><input className="field" type="number" data-testid="input-retainer-amount" value={form.retainerAmount} onChange={(e) => set('retainerAmount', e.target.value)} /></div><div className="form-field"><label className="form-label">Retainer paid date</label><input className="field" type="date" data-testid="input-retainer-paid" value={form.retainerPaidDate} onChange={(e) => set('retainerPaidDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Set fine</label><input className="field" type="number" data-testid="input-set-fine" value={form.setFine} onChange={(e) => set('setFine', e.target.value)} /></div><div className="form-field"><label className="form-label">Victim surcharge</label><input className="field" type="number" data-testid="input-victim-surcharge" value={form.victimSurcharge} onChange={(e) => set('victimSurcharge', e.target.value)} /></div><div className="form-field"><label className="form-label">Disbursements</label><input className="field" type="number" data-testid="input-disbursements" value={form.disbursements} onChange={(e) => set('disbursements', e.target.value)} /></div><div className="form-field"><label className="form-label">Priority</label><select className="select" data-testid="select-priority" value={form.priority} onChange={(e) => set('priority', e.target.value)}>{['Low', 'Normal', 'High', 'Urgent'].map((p) => <option key={p}>{p}</option>)}</select></div><div className="form-field"><label className="form-label">Assigned to</label><input className="field" data-testid="input-assigned-to" value={form.assignedTo} onChange={(e) => set('assignedTo', e.target.value)} /></div><div className="form-field"><label className="form-label">Tags <span className="muted">(comma separated)</span></label><input className="field" data-testid="input-tags" value={form.tags} onChange={(e) => set('tags', e.target.value)} placeholder="speeding, trial" /></div><div className="form-field"><label className="form-label">Disclosure requested</label><input className="field" type="date" data-testid="input-disclosure-requested" value={form.disclosureRequestedDate} onChange={(e) => set('disclosureRequestedDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Disclosure received</label><input className="field" type="date" data-testid="input-disclosure-received" value={form.disclosureReceivedDate} onChange={(e) => set('disclosureReceivedDate', e.target.value)} /></div></div></details>{saveWarning && <div className="intake-warn">{saveWarning}</div>}{create.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 12, marginTop: 15 }}>Case could not be created. Check the required fields and try again.</div>}<div className="form-actions"><span className="intake-progress">{savingFiles}</span><Link href="/cases" className="button button-ghost" data-testid="button-cancel-case">Cancel</Link><button className="button button-accent" data-testid="button-create-case" disabled={create.isPending || !!savingFiles || !selectedClient || !form.offenceDate || !form.totalFee} onClick={submit}>{create.isPending ? <Loader2 className="animate-spin" size={15} /> : <FilePlus2 size={15} />} Open case</button></div></section>
   </>;
 }
 
@@ -1385,7 +1262,14 @@ function CaseDetailPage() {
   const editNum = (v?: string) => (v === undefined || v === '' ? undefined : Number(v));
   const editTxt = (v?: string) => (v === undefined || v.trim() === '' ? null : v.trim());
   const editDay = (v?: string) => (v === undefined || v === '' ? null : v);
-  const saveEdit = () => { if (!item) return; update.mutate({ id, data: { intakeDate: form.intakeDate, offenceDate: form.offenceDate, ticketNumber: form.ticketNumber || undefined, statuteCode: form.statuteCode || undefined, offenceDescription: form.offenceDescription || undefined, officeCode: form.officeCode || undefined, courtLocation: form.courtLocation || undefined, status: form.status, totalFee: Number(form.totalFee), nextFollowUpDate: form.nextFollowUpDate || null, responseDeadline: editDay(form.responseDeadline), citationIssuingAgency: editTxt(form.citationIssuingAgency), officerName: editTxt(form.officerName), officerBadgeNumber: editTxt(form.officerBadgeNumber), offenceLocation: editTxt(form.offenceLocation), speedAlleged: editNum(form.speedAlleged), speedLimit: editNum(form.speedLimit), speedUnit: editTxt(form.speedUnit), licencePlate: editTxt(form.licencePlate), licencePlateRegion: editTxt(form.licencePlateRegion), vehicleMake: editTxt(form.vehicleMake), vehicleModel: editTxt(form.vehicleModel), vehicleYear: editNum(form.vehicleYear), vehicleColour: editTxt(form.vehicleColour), vehicleVIN: editTxt(form.vehicleVIN), driversLicenceNumber: editTxt(form.driversLicenceNumber), driversLicenceRegion: editTxt(form.driversLicenceRegion), driversLicenceExpiry: editDay(form.driversLicenceExpiry), courtFileNumber: editTxt(form.courtFileNumber), courtRoomNumber: editTxt(form.courtRoomNumber), courtJurisdiction: editTxt(form.courtJurisdiction), hearingType: editTxt(form.hearingType), partType: editTxt(form.partType), retainerAmount: editNum(form.retainerAmount), retainerPaidDate: editDay(form.retainerPaidDate), setFine: editNum(form.setFine), victimSurcharge: editNum(form.victimSurcharge), disbursements: editNum(form.disbursements), outcome: editTxt(form.outcome), reducedCharge: editTxt(form.reducedCharge), courtFineAmount: editNum(form.courtFineAmount), demeritPoints: editNum(form.demeritPoints), licenceSuspended: form.licenceSuspended === '' ? null : form.licenceSuspended === 'true', closedDate: editDay(form.closedDate), priority: editTxt(form.priority), assignedTo: editTxt(form.assignedTo), tags: form.tags ? form.tags.split(',').map((t) => t.trim()).filter(Boolean) : null, disclosureRequestedDate: editDay(form.disclosureRequestedDate), disclosureReceivedDate: editDay(form.disclosureReceivedDate) } }, { onSuccess: (updated) => { queryClient.setQueryData(getGetCaseQueryKey(id), (old) => old ? { ...old, ...updated } : updated); queryClient.invalidateQueries({ queryKey: getListCasesQueryKey() }); queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() }); setEditing(false); } }); };
+  const saveEdit = () => { if (!item) return; update.mutate({ id, data: { intakeDate: form.intakeDate, offenceDate: form.offenceDate, ticketNumber: form.ticketNumber || undefined, statuteCode: form.statuteCode || undefined, offenceDescription: form.offenceDescription || undefined, officeCode: form.officeCode || undefined, courtLocation: form.courtLocation || undefined, status: form.status, totalFee: Number(form.totalFee), nextFollowUpDate: form.nextFollowUpDate || null, responseDeadline: editDay(form.responseDeadline), citationIssuingAgency: editTxt(form.citationIssuingAgency), officerName: editTxt(form.officerName), officerBadgeNumber: editTxt(form.officerBadgeNumber), offenceLocation: editTxt(form.offenceLocation), speedAlleged: editNum(form.speedAlleged), speedLimit: editNum(form.speedLimit), speedUnit: editTxt(form.speedUnit), licencePlate: editTxt(form.licencePlate), licencePlateRegion: editTxt(form.licencePlateRegion), vehicleMake: editTxt(form.vehicleMake), vehicleModel: editTxt(form.vehicleModel), vehicleYear: editNum(form.vehicleYear), vehicleColour: editTxt(form.vehicleColour), vehicleVIN: editTxt(form.vehicleVIN), driversLicenceNumber: editTxt(form.driversLicenceNumber), driversLicenceRegion: editTxt(form.driversLicenceRegion), driversLicenceExpiry: editDay(form.driversLicenceExpiry), courtFileNumber: editTxt(form.courtFileNumber), courtRoomNumber: editTxt(form.courtRoomNumber), courtJurisdiction: editTxt(form.courtJurisdiction), hearingType: editTxt(form.hearingType), partType: editTxt(form.partType), retainerAmount: editNum(form.retainerAmount), retainerPaidDate: editDay(form.retainerPaidDate), setFine: editNum(form.setFine), victimSurcharge: editNum(form.victimSurcharge), disbursements: editNum(form.disbursements), outcome: editTxt(form.outcome), reducedCharge: editTxt(form.reducedCharge), courtFineAmount: editNum(form.courtFineAmount), demeritPoints: editNum(form.demeritPoints), licenceSuspended: form.licenceSuspended === '' ? null : form.licenceSuspended === 'true', closedDate: editDay(form.closedDate), priority: editTxt(form.priority), assignedTo: editTxt(form.assignedTo), tags: form.tags ? form.tags.split(',').map((t) => t.trim()).filter(Boolean) : null, disclosureRequestedDate: editDay(form.disclosureRequestedDate), disclosureReceivedDate: editDay(form.disclosureReceivedDate) } }, { onSuccess: (updated) => { queryClient.setQueryData(getGetCaseQueryKey(id), (old) => old ? { ...old, ...updated } : updated);
+        // The PATCH response is the flat case only; the audit note it just wrote
+        // (and any court mirror) live in the detail payload, so refetch it.
+        queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(id) });
+        queryClient.invalidateQueries({ queryKey: getListCasesQueryKey() });
+        queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() });
+        setEditing(false);
+      } }); };
   const addPayment = () => {
     const receivedBy = paymentForm.receivedBy.trim();
     if (!paymentForm.amount || !receivedBy) return;
@@ -1398,10 +1282,11 @@ function CaseDetailPage() {
         queryClient.invalidateQueries({ queryKey: getGetReportCollectionsQueryKey() });
         setLastReceipt(recorded.receiptNumber ?? '');
         setPaymentForm((current) => ({ ...current, amount: '', note: '', reference: '' }));
+        setShowPaymentForm(false);
       },
     });
   };
-  const addNote = () => { if (!noteText.trim()) return; note.mutate({ id, data: { text: noteText.trim(), clientVisible: noteVisible || undefined } }, { onSuccess: () => { queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(id) }); setNoteText(''); setNoteVisible(false); } }); };
+  const addNote = () => { if (!noteText.trim()) return; note.mutate({ id, data: { text: noteText.trim(), clientVisible: noteVisible || undefined } }, { onSuccess: () => { queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(id) }); setNoteText(''); setNoteVisible(false); setShowNoteForm(false); } }); };
   const noteUpdate = useUpdateCaseNote();
   const noteDelete = useDeleteCaseNote();
   const voidPayment = useVoidCasePayment();
@@ -1420,11 +1305,8 @@ function CaseDetailPage() {
 
   // Documents (server-synced)
   const uploadDoc = useCreateDocument();
-  const removeDoc = useDeleteDocument();
   const docsQuery = useListCaseDocuments(id, { query: { queryKey: getListCaseDocumentsQueryKey(id), staleTime: 10000 } });
   const docs = docsQuery.data?.data || [];
-  const fileRef = useRef<HTMLInputElement>(null);
-  const [docNotice, setDocNotice] = useState('');
 
   // Trust ledger + signature requests
   const trustQuery = useListTrustEntries(id, { query: { queryKey: getListTrustEntriesQueryKey(id) } });
@@ -1440,6 +1322,7 @@ function CaseDetailPage() {
         onSuccess: () => {
           queryClient.invalidateQueries({ queryKey: getListTrustEntriesQueryKey(id) });
           setTrustForm((current) => ({ ...current, amount: '', note: '' }));
+          setShowTrustForm(false);
         },
       },
     );
@@ -1459,6 +1342,13 @@ function CaseDetailPage() {
   const [openRecordId, setOpenRecordId] = useState('');
   const [printRecord, setPrintRecord] = useState<SignatureRecord | null>(null);
   const [printSeq, setPrintSeq] = useState(0);
+  // Every add-form on this page is secondary to the file itself, so they open
+  // on request instead of turning the page into a stack of empty inputs.
+  const [showCourtForm, setShowCourtForm] = useState(false);
+  const [showPaymentForm, setShowPaymentForm] = useState(false);
+  const [showNoteForm, setShowNoteForm] = useState(false);
+  const [showTrustForm, setShowTrustForm] = useState(false);
+  const [showSigForm, setShowSigForm] = useState(false);
   const signatureRequests = sigQuery.data?.data ?? [];
   const recordQuery = useGetSignatureRecord(id, openRecordId, {
     query: { queryKey: getGetSignatureRecordQueryKey(id, openRecordId), enabled: !!openRecordId },
@@ -1471,6 +1361,7 @@ function CaseDetailPage() {
         onSuccess: () => {
           queryClient.invalidateQueries({ queryKey: getListSignatureRequestsQueryKey(id) });
           setSigForm({ title: '', documentId: '', agreementText: '' });
+          setShowSigForm(false);
         },
       },
     );
@@ -1520,6 +1411,7 @@ function CaseDetailPage() {
       'I understand that no particular outcome is guaranteed, that I must tell the office at once if my contact details change, and that I may end this retainer in writing at any time.',
     ].filter(Boolean).join('\n\n');
     setSigForm({ title: 'Retainer agreement', documentId: '', agreementText: terms });
+    setShowSigForm(true);
     setSigNotice((current) => ({ ...current, __template: 'Terms filled from this file — check the fee line, then create the link.' }));
     setTimeout(() => sigFormRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60);
   };
@@ -1585,6 +1477,7 @@ function CaseDetailPage() {
         queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() });
         queryClient.invalidateQueries({ queryKey: getListCasesQueryKey() });
         setCourtForm({ date: '', outcome: '', notes: '' });
+        setShowCourtForm(false);
       },
     });
   };
@@ -1598,78 +1491,44 @@ function CaseDetailPage() {
     });
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    if (!files.length) return;
-    setDocNotice('');
-    files.forEach(async (file) => {
-      if (file.size > 12 * 1024 * 1024) { setDocNotice(FILE_TOO_LARGE); return; } // photos are shrunk before upload; 12 MB is the raw ceiling
-      const prepared = await prepareUpload(file);
-      if (prepared.dataUrl.length > MAX_ENCODED_CHARS) {
-        setDocNotice(FILE_TOO_LARGE);
-        return;
-      }
-      uploadDoc.mutate({ id, data: { name: prepared.name, type: prepared.type, size: prepared.size, dataUrl: prepared.dataUrl } }, {
-        onSuccess: () => {
-          queryClient.invalidateQueries({ queryKey: getListCaseDocumentsQueryKey(id) });
-          queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(id) });
-        },
-      });
-    });
-    if (fileRef.current) fileRef.current.value = '';
-  };
-
-  const handleDownloadDoc = async (docId: string) => {
-    try {
-      const doc = await getDocument(id, docId);
-      const anchor = document.createElement('a');
-      anchor.href = doc.dataUrl;
-      anchor.download = doc.name;
-      anchor.click();
-    } catch { /* download failed */ }
-  };
-
-  // A ticket is read on screen far more often than saved. Opening the scan in
-  // its own tab is the honest preview and needs no PDF viewer.
-  const handleViewDoc = async (docId: string) => {
-    try {
-      const doc = await getDocument(id, docId);
-      const blob = await (await fetch(doc.dataUrl)).blob();
-      const url = URL.createObjectURL(blob);
-      window.open(url, '_blank', 'noopener');
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-    } catch { /* preview failed */ }
-  };
-
-  const handleDeleteDoc = (docId: string) => {
-    removeDoc.mutate({ id, documentId: docId }, {
-      onSuccess: () => {
-        queryClient.invalidateQueries({ queryKey: getListCaseDocumentsQueryKey(id) });
-        queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(id) });
-      },
-    });
-  };
   if (detail.isLoading) return <><PageHeader eyebrow="Case file" title="Loading case…" /><LoadingState rows={6} /></>;
   if (detail.isError || !item) return <><PageHeader eyebrow="Case file" title="Case unavailable" /><ErrorState onRetry={() => detail.refetch()} /></>;
   const timeline = [...(item.notes || []).map((entry) => ({ key: `n-${entry.id}`, kind: 'note' as const, noteId: entry.id, text: entry.text, date: entry.createdAt, title: 'Case note', copy: entry.text, clientVisible: entry.clientVisible ?? false, payment: undefined as Payment | undefined })), ...(item.payments || []).map((entry) => ({ key: `p-${entry.id}`, kind: 'payment' as const, noteId: '', text: '', clientVisible: false, date: entry.date, title: entry.isVoided ? `Payment voided · ${money(entry.amount)}` : entry.isRefund ? `Refund issued · −${money(entry.amount)}` : `Payment recorded · ${money(entry.amount)}`, copy: [entry.receiptNumber, entry.method, entry.isVoided ? (entry.voidReason || 'Voided') : null, entry.note].filter(Boolean).join(' · ') || 'Payment activity', payment: entry as Payment | undefined })), ...(item.courtDates || []).map((entry) => ({ key: `c-${entry.id}`, kind: 'court' as const, noteId: '', text: '', clientVisible: false, date: entry.date, title: 'Court date', copy: entry.outcome || 'Scheduled appearance', payment: undefined as Payment | undefined }))].sort((a, b) => String(b.date).localeCompare(String(a.date)));
   const setField = (key: string, value: string) => setForm((current) => ({ ...current, [key]: value }));
-  return <><div className="detail-hero"><div><Link href="/cases" className="muted" data-testid="link-back-cases" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, textDecoration: 'none', fontSize: 11 }}><ArrowLeft size={13} /> Case register</Link><div className="eyebrow" style={{ marginTop: 20 }}>Case file / Active record</div><h1 className="page-title">{item.clientName}</h1><div className="detail-id">CASE #{item.caseNumber} <span style={{ opacity: .45 }}>·</span> {item.ticketNumber || 'Ticket number pending'}</div></div><div className="button-row" style={{ display: 'flex', gap: 8 }}><StatusPill status={item.status} /><button className="button button-ghost" data-testid="button-edit-case" onClick={() => editing ? setEditing(false) : startEdit()}>{editing ? <X size={15} /> : <NotebookPen size={15} />} {editing ? 'Cancel edit' : 'Edit record'}</button><button className="button button-danger" data-testid="button-delete-case" onClick={deleteThis} disabled={remove.isPending}><Trash2 size={14} /></button></div></div>
-    <div className="money-band"><div className="money-cell"><div className="money-label">Total owed</div><div className="money-value">{money(item.totalOwed)}</div></div><div className="money-cell"><div className="money-label">Received</div><div className="money-value" style={{ color: 'hsl(var(--chart-2))' }}>{money(item.amountReceived)}</div></div><div className="money-cell"><div className="money-label">Balance owing</div><div className="money-value warn">{money(item.balanceOwing)}</div></div>{item.creditBalance > 0 && <div className="money-cell"><div className="money-label">Client credit</div><div className="money-value" data-testid="value-case-credit" style={{ color: 'hsl(var(--chart-2))' }}>{money(item.creditBalance)}</div></div>}</div>
-    {/* The five facts this file is worked from, above the fold. Everything else
-        on the page is detail for later. */}
+  // A card is only rendered when it holds something worth reading — an empty
+  // vehicle panel or a "Priority: Normal" card is noise on a thin file.
+  const hasVehicle = Boolean(item.licencePlate || item.vehicleMake || item.vehicleModel || item.vehicleYear || item.vehicleColour || item.vehicleVIN || item.driversLicenceNumber || item.driversLicenceExpiry || item.speedAlleged || item.offenceLocation);
+  const workflowRows = ([
+    ['Retainer', item.retainerAmount ? `${money(item.retainerAmount)}${item.retainerPaidDate ? ` · paid ${dateLabel(item.retainerPaidDate)}` : ''}` : ''],
+    ['Set fine', item.setFine ? money(item.setFine) : ''],
+    ['Victim surcharge', item.victimSurcharge ? money(item.victimSurcharge) : ''],
+    ['Disbursements', item.disbursements ? money(item.disbursements) : ''],
+    ['Disclosure requested', item.disclosureRequestedDate ? dateLabel(item.disclosureRequestedDate) : ''],
+    ['Disclosure received', item.disclosureReceivedDate ? dateLabel(item.disclosureReceivedDate) : ''],
+    ['Outcome', item.outcome || ''],
+    ['Reduced charge', item.reducedCharge || ''],
+    ['Court fine', item.courtFineAmount ? money(item.courtFineAmount) : ''],
+    ['Demerit points', item.demeritPoints ? String(item.demeritPoints) : ''],
+    ['Licence suspended', item.licenceSuspended === true ? `Yes${item.suspensionDays ? ` · ${item.suspensionDays} days` : ''}` : item.licenceSuspended === false ? 'No' : ''],
+    ['Closed date', item.closedDate ? dateLabel(item.closedDate) : ''],
+  ] as [string, string][]).filter(([, value]) => value);
+  const nextAppearance = courtDates.find((entry) => (daysUntil(entry.date) ?? -1) >= 0);
+  return <><div className="detail-hero"><div><Link href="/cases" className="muted" data-testid="link-back-cases" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, textDecoration: 'none', fontSize: 11 }}><ArrowLeft size={13} /> Case register</Link><div className="eyebrow" style={{ marginTop: 20 }}>Case file</div><h1 className="page-title">{item.clientName}</h1><div className="detail-id">CASE #{item.caseNumber} <span style={{ opacity: .45 }}>·</span> {item.ticketNumber || 'Ticket number pending'}</div></div><div className="button-row" style={{ display: 'flex', gap: 8 }}>{item.priority && item.priority !== 'Normal' ? <span className="pill pill-default">{item.priority} priority</span> : null}<StatusPill status={item.status} /><button className="button button-ghost" data-testid="button-edit-case" onClick={() => editing ? setEditing(false) : startEdit()}>{editing ? <X size={15} /> : <NotebookPen size={15} />} {editing ? 'Cancel edit' : 'Edit record'}</button><button className="button button-danger" data-testid="button-delete-case" onClick={deleteThis} disabled={remove.isPending}><Trash2 size={14} /></button></div></div>
+    {(item.totalOwed > 0 || item.amountReceived > 0 || item.creditBalance > 0) && <div className="money-band"><div className="money-cell"><div className="money-label">Total owed</div><div className="money-value">{money(item.totalOwed)}</div></div>{item.amountReceived > 0 && <div className="money-cell"><div className="money-label">Received</div><div className="money-value" style={{ color: 'hsl(var(--chart-2))' }}>{money(item.amountReceived)}</div></div>}<div className="money-cell"><div className="money-label">Balance owing</div><div className="money-value warn">{money(item.balanceOwing)}</div></div>{item.creditBalance > 0 && <div className="money-cell"><div className="money-label">Client credit</div><div className="money-value" data-testid="value-case-credit" style={{ color: 'hsl(var(--chart-2))' }}>{money(item.creditBalance)}</div></div>}</div>}
+    {/* The facts this file is worked from, above the fold. The ticket number
+        already sits under the client name, so it is not repeated here. */}
     <div className="case-strip">
-      <div className="case-strip-cell"><span>Case</span><strong data-testid="text-strip-case-no">#{item.caseNumber}</strong></div>
-      <div className="case-strip-cell"><span>Ticket no.</span><strong>{item.ticketNumber || '—'}</strong></div>
       <div className="case-strip-cell"><span>Offence date</span><strong>{item.offenceDate ? dateLabel(item.offenceDate) : '—'}</strong></div>
       <div className="case-strip-cell"><span>Respond by</span><strong>{item.responseDeadline ? <>{dateLabel(item.responseDeadline)} <CountdownBadge date={item.responseDeadline} /></> : '—'}</strong></div>
+      <div className="case-strip-cell"><span>Next appearance</span><strong>{nextAppearance ? <>{dateLabel(nextAppearance.date)} <CountdownBadge date={nextAppearance.date} /></> : '—'}</strong></div>
       <div className="case-strip-cell"><span>Court</span><strong>{item.courtLocation || '—'}</strong></div>
-      <div className="case-strip-cell"><span>Papers</span><strong data-testid="text-strip-doc-count">{docs.length}</strong></div>
+      <div className="case-strip-cell"><span>Documents</span><strong data-testid="text-strip-doc-count">{docs.length}{(() => { const gaps = missingCategories(item, docs.map((doc) => doc.category)).length; return gaps ? <span className="casefile-missing-inline"> · {gaps} missing</span> : null; })()}</strong></div>
     </div>
     {editing ? <section className="card detail-card" style={{ marginBottom: 18 }}><div className="section-head"><div><div className="section-title">Edit case record</div><div className="section-kicker">Changes save back to the case register.</div></div><button className="button button-accent" data-testid="button-save-case" disabled={update.isPending} onClick={saveEdit}>{update.isPending ? <Loader2 className="animate-spin" size={15} /> : <Check size={15} />} Save changes</button></div><div className="form-grid">{[['intakeDate','Intake date','date'],['offenceDate','Offence date','date'],['ticketNumber','Ticket number','text'],['statuteCode','Statute code','text'],['officeCode','Office code','text'],['courtLocation','Court location','text'],['totalFee','Total fee (CAD)','number'],['nextFollowUpDate','Next follow-up','date']].map(([key, label, type]) => <div className="form-field" key={key}><label className="form-label">{label}</label><input className="field" type={type} data-testid={`input-edit-${key}`} value={form[key] || ''} onChange={(e) => setField(key, e.target.value)} /></div>)}<div className="form-field"><label className="form-label">Status</label><select className="select" data-testid="select-edit-status" value={form.status || ''} onChange={(e) => setField('status', e.target.value)}>{statuses.map((entry) => <option key={entry}>{entry}</option>)}</select></div><div className="form-field full"><label className="form-label">Offence description</label><input className="field" data-testid="input-edit-offence-description" value={form.offenceDescription || ''} onChange={(e) => setField('offenceDescription', e.target.value)} /></div><details className="intake-extra"><summary>Edit ticket, vehicle, driver, court, fees &amp; outcome details</summary><div className="form-grid" style={{ marginTop: 14 }}>{[['responseDeadline','Response deadline','date'],['citationIssuingAgency','Issuing agency','text'],['officerName','Officer name','text'],['officerBadgeNumber','Badge number','text'],['offenceLocation','Offence location','text'],['speedAlleged','Speed alleged','number'],['speedLimit','Speed limit','number'],['licencePlate','Licence plate','text'],['licencePlateRegion','Plate region','text'],['vehicleMake','Make','text'],['vehicleModel','Model','text'],['vehicleYear','Vehicle year','number'],['vehicleColour','Colour','text'],['vehicleVIN','VIN','text'],['driversLicenceNumber','Licence number','text'],['driversLicenceRegion','Licence region','text'],['driversLicenceExpiry','Licence expiry','date'],['courtFileNumber','Court file no.','text'],['courtRoomNumber','Room','text'],['courtJurisdiction','Jurisdiction','text'],['hearingType','Hearing type','text'],['partType','Part type','text'],['retainerAmount','Retainer amount','number'],['retainerPaidDate','Retainer paid date','date'],['setFine','Set fine','number'],['victimSurcharge','Victim surcharge','number'],['disbursements','Disbursements','number'],['outcome','Outcome','text'],['reducedCharge','Reduced charge','text'],['courtFineAmount','Court fine (CAD)','number'],['demeritPoints','Demerit points','number'],['closedDate','Closed date','date'],['assignedTo','Assigned to','text']].map(([key, label, type]) => <div className="form-field" key={key}><label className="form-label">{label}</label><input className="field" type={type} data-testid={`input-edit-${key}`} value={form[key] || ''} onChange={(e) => setField(key, e.target.value)} /></div>)}<div className="form-field"><label className="form-label">Speed unit</label><select className="select" value={form.speedUnit || 'km/h'} onChange={(e) => setField('speedUnit', e.target.value)}><option>km/h</option><option>mph</option></select></div><div className="form-field"><label className="form-label">Licence suspended</label><select className="select" value={form.licenceSuspended || ''} onChange={(e) => setField('licenceSuspended', e.target.value)}><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select></div><div className="form-field"><label className="form-label">Priority</label><select className="select" value={form.priority || 'Normal'} onChange={(e) => setField('priority', e.target.value)}>{['Low', 'Normal', 'High', 'Urgent'].map((p) => <option key={p}>{p}</option>)}</select></div><div className="form-field full"><label className="form-label">Tags <span className="muted">(comma separated)</span></label><input className="field" value={form.tags || ''} onChange={(e) => setField('tags', e.target.value)} /></div><div className="form-field"><label className="form-label">Disclosure requested</label><input className="field" type="date" value={form.disclosureRequestedDate || ''} onChange={(e) => setField('disclosureRequestedDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Disclosure received</label><input className="field" type="date" value={form.disclosureReceivedDate || ''} onChange={(e) => setField('disclosureReceivedDate', e.target.value)} /></div></div></details></div>{update.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 13 }}>Could not save changes.</div>}</section> : null}
-    <div className="detail-grid"><div className="stack"><section className="card detail-card"><div className="section-head"><div><div className="section-title">Matter details</div><div className="section-kicker">The facts you need at a glance.</div></div><ClipboardList size={18} className="muted" /></div><div className="form-grid"><div><div className="form-label">Offence</div><div style={{ fontSize: 13, marginTop: 5 }}>{item.offenceDescription || 'Not provided'}</div></div><div><div className="form-label">Statute</div><div className="mono" style={{ marginTop: 5 }}>{item.statuteCode || '—'}</div></div><div><div className="form-label">Court location</div><div style={{ fontSize: 13, marginTop: 5 }}>{item.courtLocation || 'Not provided'}</div></div><div><div className="form-label">Next follow-up</div><div style={{ fontSize: 13, marginTop: 5, color: 'hsl(var(--accent))' }}>{dateLabel(item.nextFollowUpDate)}</div></div><div><div className="form-label">Intake date</div><div className="mono" style={{ marginTop: 5 }}>{dateLabel(item.intakeDate)}</div></div><div><div className="form-label">Last updated</div><div className="mono" style={{ marginTop: 5 }}>{dateLabel(item.updatedAt)}</div></div>{([['Officer', item.officerName || ''], ['Badge number', item.officerBadgeNumber || ''], ['Issuing agency', item.citationIssuingAgency || ''], ['Court file no.', item.courtFileNumber || ''], ['Hearing', [item.hearingType, item.courtRoomNumber, item.courtJurisdiction].filter(Boolean).join(' · ')]] as [string, string][]).filter(([, value]) => value).map(([label, value]) => <div key={label}><div className="form-label">{label}</div><div className="mono" style={{ fontSize: 12, marginTop: 5 }}>{value}</div></div>)}</div></section>
+    <div className="detail-grid"><div className="stack"><section className="card detail-card"><div className="section-head"><div><div className="section-title">Matter details</div><div className="section-kicker">The facts you need at a glance.</div></div><ClipboardList size={18} className="muted" /></div><div className="form-grid"><div><div className="form-label">Offence</div><div style={{ fontSize: 13, marginTop: 5 }}>{item.offenceDescription || 'Not provided'}</div></div><div><div className="form-label">Statute</div><div className="mono" style={{ marginTop: 5 }}>{item.statuteCode || '—'}</div></div><div><div className="form-label">Next follow-up</div><div style={{ fontSize: 13, marginTop: 5, color: 'hsl(var(--accent))' }}>{dateLabel(item.nextFollowUpDate)}</div></div><div><div className="form-label">Intake date</div><div className="mono" style={{ marginTop: 5 }}>{dateLabel(item.intakeDate)}</div></div>{([['Officer', item.officerName || ''], ['Badge number', item.officerBadgeNumber || ''], ['Issuing agency', item.citationIssuingAgency || ''], ['Court file no.', item.courtFileNumber || ''], ['Hearing', [item.hearingType, item.courtRoomNumber, item.courtJurisdiction].filter(Boolean).join(' · ')]] as [string, string][]).filter(([, value]) => value).map(([label, value]) => <div key={label}><div className="form-label">{label}</div><div className="mono" style={{ fontSize: 12, marginTop: 5 }}>{value}</div></div>)}{item.assignedTo ? <div><div className="form-label">Assigned to</div><div style={{ fontSize: 13, marginTop: 5 }}>{item.assignedTo}</div></div> : null}{(item.tags || []).length ? <div><div className="form-label">Tags</div><div style={{ fontSize: 13, marginTop: 5 }}>{(item.tags || []).join(', ')}</div></div> : null}{!hasVehicle ? <div style={{ gridColumn: '1 / -1' }} className="muted">Vehicle &amp; licence details are not recorded — use Edit record to add them.</div> : null}</div></section>
 
       {/* ── VEHICLE & DRIVER ── */}
-      <section className="card detail-card" data-testid="section-vehicle">
+      {hasVehicle && <section className="card detail-card" data-testid="section-vehicle">
         <div className="section-head">
           <div><div className="section-title">Vehicle, driver &amp; licence</div><div className="section-kicker">Ticket particulars captured at intake.</div></div>
           <Car size={18} className="muted" />
@@ -1678,28 +1537,28 @@ function CaseDetailPage() {
           {([['Licence plate', item.licencePlate ? `${item.licencePlate}${item.licencePlateRegion ? ` · ${item.licencePlateRegion}` : ''}` : ''], ['Vehicle', [item.vehicleYear, item.vehicleMake, item.vehicleModel].filter(Boolean).join(' ')], ['Colour', item.vehicleColour || ''], ['VIN', item.vehicleVIN || ''], ["Driver's licence", item.driversLicenceNumber ? `${item.driversLicenceNumber}${item.driversLicenceRegion ? ` · ${item.driversLicenceRegion}` : ''}` : ''], ['Licence expiry', item.driversLicenceExpiry ? dateLabel(item.driversLicenceExpiry) : ''], ['Speed alleged', item.speedAlleged ? `${item.speedAlleged} ${item.speedUnit || 'km/h'} (limit ${item.speedLimit ?? '—'})` : ''], ['Offence location', item.offenceLocation || '']] as [string, string][]).filter(([, value]) => value).map(([label, value]) => (
             <div key={label}><div className="form-label">{label}</div><div className="mono" style={{ fontSize: 12, marginTop: 5 }}>{value}</div></div>
           ))}
-          {!item.licencePlate && !item.vehicleMake && !item.vehicleVIN && !item.driversLicenceNumber && !item.speedAlleged && !item.offenceLocation && <div className="muted" style={{ fontSize: 12 }}>These particulars are on the ticket photo, so nothing is typed here. Add them only if you want to search by plate or licence number.</div>}
         </div>
-      </section>
-
-      {/* ── FEES, WORKFLOW & OUTCOME ── */}
-      <section className="card detail-card" data-testid="section-workflow">
+      </section>}
+      {workflowRows.length > 0 && <section className="card detail-card" data-testid="section-workflow">
         <div className="section-head">
-          <div><div className="section-title">Fees, workflow &amp; outcome</div><div className="section-kicker">Retainer, disclosure tracking and resolution.</div></div>
+          <div><div className="section-title">Fees &amp; outcome</div><div className="section-kicker">Retainer, disclosure dates and how the matter resolved.</div></div>
           <Wallet size={18} className="muted" />
         </div>
         <div className="form-grid">
-          {([['Priority', item.priority || ''], ['Assigned to', item.assignedTo || ''], ['Tags', (item.tags || []).join(', ')], ['Retainer', item.retainerAmount ? `${money(item.retainerAmount)}${item.retainerPaidDate ? ` · paid ${dateLabel(item.retainerPaidDate)}` : ''}` : ''], ['Set fine', item.setFine ? money(item.setFine) : ''], ['Victim surcharge', item.victimSurcharge ? money(item.victimSurcharge) : ''], ['Disbursements', item.disbursements ? money(item.disbursements) : ''], ['Disclosure requested', item.disclosureRequestedDate ? dateLabel(item.disclosureRequestedDate) : ''], ['Disclosure received', item.disclosureReceivedDate ? dateLabel(item.disclosureReceivedDate) : ''], ['Outcome', item.outcome || ''], ['Reduced charge', item.reducedCharge || ''], ['Court fine', item.courtFineAmount ? money(item.courtFineAmount) : ''], ['Demerit points', item.demeritPoints ? String(item.demeritPoints) : ''], ['Licence suspended', item.licenceSuspended === true ? `Yes${item.suspensionDays ? ` · ${item.suspensionDays} days` : ''}` : item.licenceSuspended === false ? 'No' : ''], ['Closed date', item.closedDate ? dateLabel(item.closedDate) : '']] as [string, string][]).filter(([, value]) => value).map(([label, value]) => (
+          {workflowRows.map(([label, value]) => (
             <div key={label}><div className="form-label">{label}</div><div style={{ fontSize: 13, marginTop: 5 }}>{value}</div></div>
           ))}
         </div>
-      </section>
+      </section>}
 
       {/* ── COURT DATES ── */}
       <section className="card detail-card" data-testid="section-court-dates">
         <div className="section-head">
           <div><div className="section-title">Court dates</div><div className="section-kicker">Schedule appearances and log outcomes.</div></div>
-          <Calendar size={18} className="muted" />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+            <Calendar size={18} className="muted" />
+            <button className="button button-ghost" data-testid="button-toggle-court-form" style={{ minHeight: 28, padding: '0 10px' }} onClick={() => setShowCourtForm((v) => !v)}>{showCourtForm ? <X size={13} /> : <Plus size={13} />} {showCourtForm ? 'Cancel' : 'Add date'}</button>
+          </div>
         </div>
         {courtDates.length > 0 && (
           <div className="court-dates-list">
@@ -1724,7 +1583,7 @@ function CaseDetailPage() {
             })}
           </div>
         )}
-        <div className="mini-form">
+        {showCourtForm && <div className="mini-form">
           <div className="form-grid">
             <div className="form-field">
               <label className="form-label">Date</label>
@@ -1741,7 +1600,7 @@ function CaseDetailPage() {
           </div>
           <button className="button button-primary" data-testid="button-add-court-date" disabled={!courtForm.date || courtDate.isPending} onClick={addCourtDate} style={{ marginTop: 12 }}>{courtDate.isPending ? <Loader2 className="animate-spin" size={15} /> : <Plus size={15} />} Add court date</button>
           {courtDate.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }}>Court date was not saved.</div>}
-        </div>
+        </div>}
       </section>
 
       {/* ── APPOINTMENTS ── */}
@@ -1750,46 +1609,13 @@ function CaseDetailPage() {
       </section>
 
       {/* ── DOCUMENTS ── */}
-      <section className="card detail-card" data-testid="section-documents">
-        <div className="section-head">
-          <div><div className="section-title">Documents {docs.length > 0 && <span className="muted" data-testid="text-doc-count">· {docs.length}</span>}</div><div className="section-kicker">Ticket scans, disclosure, court notices.</div></div>
-          <Paperclip size={18} className="muted" />
-        </div>
-        {docs.length > 0 && (
-          <div className="doc-list">
-            {docs.map((doc) => (
-              <div className="doc-row" key={doc.id} data-testid={`row-doc-${doc.id}`}>
-                <div className="doc-icon"><FileText size={15} /></div>
-                <div className="doc-meta">
-                  <div className="doc-name">{doc.name}</div>
-                  <div className="muted" style={{ fontSize: 10, marginTop: 2 }}>{formatBytes(doc.size)} · {compactDate(doc.uploadedAt)}</div>
-                </div>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button className="button button-ghost" style={{ minHeight: 28, padding: '0 8px' }} data-testid={`button-view-doc-${doc.id}`} aria-label={`Open ${doc.name}`} onClick={() => handleViewDoc(doc.id)}><Eye size={13} /></button>
-                  <button className="button button-ghost" style={{ minHeight: 28, padding: '0 8px' }} data-testid={`button-download-doc-${doc.id}`} onClick={() => handleDownloadDoc(doc.id)}><Download size={13} /></button>
-                  <button className="button button-danger" style={{ minHeight: 28, padding: '0 8px' }} data-testid={`button-delete-doc-${doc.id}`} onClick={() => handleDeleteDoc(doc.id)}><Trash2 size={13} /></button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-        <div className="mini-form">
-          <input ref={fileRef} type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.txt,.csv" style={{ display: 'none' }} data-testid="input-file-upload" onChange={handleFileUpload} />
-          <div className="dropzone" style={{ cursor: 'pointer' }} onClick={() => fileRef.current?.click()}>
-            <Upload size={20} />
-            <p style={{ margin: '8px 0 3px', fontSize: 12 }}>{uploadDoc.isPending ? 'Uploading…' : 'Click to attach files'}</p>
-            <small>Ticket photos, licence scans, court notices · large photos are resized for you</small>
-          </div>
-          {docNotice && <div className="intake-warn" style={{ marginTop: 8 }}>{docNotice}</div>}
-          {uploadDoc.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }}>Document was not uploaded. Try again with a smaller file.</div>}
-        </div>
-      </section>
+      <CaseDocuments caseId={id} facts={item} />
 
       {/* ── RETAINER & SIGNATURES ── */}
       <section className="card detail-card" data-testid="section-signatures">
         <div className="section-head">
-          <div><div className="section-title">Retainer &amp; signatures</div><div className="section-kicker">Attach the document, email the client a private link, and keep the signed copy on the file.</div></div>
-          <button className="button button-ghost" data-testid="button-retainer-template" style={{ minHeight: 30, padding: '0 10px', whiteSpace: 'nowrap', flexShrink: 0 }} onClick={useRetainerTemplate} title="Fill the terms from this file's fee and ticket"><FileText size={13} /> Retainer template</button>
+          <div><div className="section-title">Retainer &amp; signatures</div><div className="section-kicker">Send an agreement for signature — the signed PDF is filed on the case automatically.</div></div>
+          <button className="button button-ghost" data-testid="button-toggle-signature-form" style={{ minHeight: 30, padding: '0 10px', whiteSpace: 'nowrap', flexShrink: 0 }} onClick={() => setShowSigForm((v) => !v)}>{showSigForm ? <X size={13} /> : <Plus size={13} />} {showSigForm ? 'Close' : 'New request'}</button>
         </div>
         {sigQuery.isLoading ? <LoadingState rows={2} /> : signatureRequests.length ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -1805,7 +1631,7 @@ function CaseDetailPage() {
                       <div className="muted" style={{ fontSize: 10, marginTop: 3 }}>
                         {request.documentName ? `Document · ${request.documentName}` : 'Written agreement'}
                         {request.status === 'signed' && request.signerName
-                          ? ` · signed by ${request.signerName} ${signatureStamp(request.signedAt)}`
+                          ? ` · signed by ${request.signerName} ${signatureStamp(request.signedAt)} · signed copy filed under Retainer`
                           : request.sendCount
                             ? ` · emailed ${signatureStamp(request.sentAt)}${request.sendCount > 1 ? ` · ${request.sendCount} sends` : ''}`
                             : ' · not sent yet'}
@@ -1861,8 +1687,8 @@ function CaseDetailPage() {
               );
             })}
           </div>
-        ) : <div className="muted" style={{ fontSize: 12, padding: '6px 0' }}>No retainer on this file yet. Pick the document below, or start from the retainer template.</div>}
-        <div className="mini-form" ref={sigFormRef}>
+        ) : <div className="muted" style={{ fontSize: 12, padding: '6px 0' }}>No retainer on this file yet — start from the template or attach an uploaded document.</div>}
+        {showSigForm && <div className="mini-form" ref={sigFormRef}>
           <div className="form-grid">
             <div className="form-field">
               <label className="form-label">Title</label>
@@ -1881,22 +1707,27 @@ function CaseDetailPage() {
             </div>
           </div>
           {sigNotice.__template && <div className="sig-notice" data-testid="notice-retainer-template" style={{ marginTop: 10 }}>{sigNotice.__template}</div>}
-          <button className="button button-primary" data-testid="button-add-signature" disabled={sigCreate.isPending || !sigForm.title.trim() || (!sigForm.documentId && !sigForm.agreementText.trim())} onClick={addSignatureRequest}>{sigCreate.isPending ? <Loader2 className="animate-spin" size={15} /> : <PenLine size={15} />} Create signing link</button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+            <button className="button button-ghost" data-testid="button-retainer-template" onClick={useRetainerTemplate} title="Fill the terms from this file's fee and ticket" style={{ marginTop: 0 }}><FileText size={13} /> Use retainer template</button>
+            <button className="button button-primary" data-testid="button-add-signature" disabled={sigCreate.isPending || !sigForm.title.trim() || (!sigForm.documentId && !sigForm.agreementText.trim())} onClick={addSignatureRequest} style={{ marginTop: 0 }}>{sigCreate.isPending ? <Loader2 className="animate-spin" size={15} /> : <PenLine size={15} />} Create signing link</button>
+          </div>
           {sigCreate.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }}>Signature request was not created.</div>}
           <div className="sig-notice" style={{ marginTop: 8 }}>The client opens a private link, reads the document in place, ticks that they have read it, and signs with their finger or mouse. Nothing is emailed until you press Email.</div>
-        </div>
+        </div>}
       </section>
 
       {/* ── TRUST LEDGER ── */}
       <section className="card detail-card" data-testid="section-trust">
         <div className="section-head">
-          <div><div className="section-title">Trust ledger</div><div className="section-kicker">Client funds held in trust for this matter.</div></div>
-          <ShieldCheck size={18} className="muted" />
+          <div><div className="section-title">Trust ledger</div><div className="section-kicker">Client funds held in trust{trustEntries.length ? ` · ${trustEntries.length} ${trustEntries.length === 1 ? 'entry' : 'entries'}` : ''}.</div></div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+            <ShieldCheck size={18} className="muted" />
+            <button className="button button-ghost" data-testid="button-toggle-trust-form" style={{ minHeight: 28, padding: '0 10px' }} onClick={() => setShowTrustForm((v) => !v)}>{showTrustForm ? <X size={13} /> : <Plus size={13} />} {showTrustForm ? 'Cancel' : 'Record entry'}</button>
+          </div>
         </div>
-        <div className="money-band" style={{ marginBottom: 14 }}>
+        {(trustEntries.length > 0 || (trustQuery.data?.trustBalance ?? 0) !== 0) && <div className="money-band" style={{ marginBottom: 14 }}>
           <div className="money-cell"><div className="money-label">Trust balance</div><div className="money-value" data-testid="value-trust-balance">{money(trustQuery.data?.trustBalance ?? 0)}</div></div>
-          <div className="money-cell"><div className="money-label">Entries</div><div className="money-value">{trustEntries.length}</div></div>
-        </div>
+        </div>}
         {trustQuery.isLoading ? <LoadingState rows={2} /> : trustEntries.length ? (
           <div className="table-scroll">
             <table className="data-table">
@@ -1915,7 +1746,7 @@ function CaseDetailPage() {
             </table>
           </div>
         ) : <div className="muted" style={{ fontSize: 12, padding: '6px 0' }}>No trust activity on this file yet.</div>}
-        <div className="mini-form">
+        {showTrustForm && <div className="mini-form">
           <div className="form-grid">
             <div className="form-field">
               <label className="form-label">Type</label>
@@ -1942,7 +1773,7 @@ function CaseDetailPage() {
           {trustCreate.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }}>
             {(trustCreate.error as any)?.status === 422 ? 'Insufficient trust balance for a withdrawal or transfer.' : 'Trust entry was not saved.'}
           </div>}
-        </div>
+        </div>}
       </section>
 
       {/* ── EXPENSES ── */}
@@ -1951,7 +1782,43 @@ function CaseDetailPage() {
       </section>
 
       <section className="card detail-card"><div className="section-head"><div><div className="section-title">Activity timeline</div><div className="section-kicker">Notes, payments, and appearances in one thread.</div></div><Activity size={18} className="muted" /></div>{timeline.length ? <div className="timeline">{timeline.map((entry) => <div className="timeline-item" key={entry.key}><div className="timeline-dot" /><div className="timeline-date">{dateLabel(entry.date)}</div><div className="timeline-title">{entry.title}{entry.kind === 'note' && entry.clientVisible ? <span className="pill pill-shared" style={{ marginLeft: 6 }}>CLIENT</span> : null}{entry.payment?.isVoided ? <span className="pill pill-void" style={{ marginLeft: 6 }}>VOID</span> : entry.payment?.isRefund ? <span className="pill pill-refund" style={{ marginLeft: 6 }}>REFUND</span> : null}{entry.payment && !entry.payment.isVoided && !entry.payment.isRefund ? <span className="pill pill-default" style={{ marginLeft: 6 }}>{entry.payment.allocationType}</span> : null}</div><div className="timeline-copy">{entry.copy}</div>{entry.kind === 'note' ? <div style={{ display: 'flex', gap: 6, marginTop: 7 }}><button className="button button-ghost" style={{ minHeight: 24, padding: '0 8px', fontSize: 11 }} data-testid={`button-edit-note-${entry.noteId}`} onClick={() => editNote(entry.noteId, entry.text)}><PenLine size={12} /> Edit</button><button className="button button-danger" style={{ minHeight: 24, padding: '0 8px' }} data-testid={`button-delete-note-${entry.noteId}`} onClick={() => deleteNote(entry.noteId)}><Trash2 size={12} /></button></div> : null}{entry.kind === 'payment' && entry.payment && !entry.payment.isVoided && !entry.payment.isRefund ? <div style={{ display: 'flex', gap: 6, marginTop: 7 }}><button className="button button-ghost" style={{ minHeight: 24, padding: '0 8px', fontSize: 11 }} data-testid={`button-void-payment-${entry.payment.id}`} onClick={() => voidPay(entry.payment!.id, entry.payment!.amount)}><X size={12} /> Void</button><button className="button button-ghost" style={{ minHeight: 24, padding: '0 8px', fontSize: 11 }} data-testid={`button-refund-payment-${entry.payment.id}`} onClick={() => refundPay(entry.payment!.id, entry.payment!.amount)}><Receipt size={12} /> Refund</button></div> : null}</div>)}</div> : <EmptyState title="No activity yet" copy="Add the first note or payment to start the case history." />}</section></div>
-      <div className="stack"><section className="card detail-card"><div className="section-title">Record a payment</div><div className="section-kicker">Amount, method and who received it are required — a receipt number is issued automatically.</div><div className="mini-form"><div className="form-field"><label className="form-label">Amount (CAD)</label><input className="field" type="number" min="0.01" data-testid="input-payment-amount" value={paymentForm.amount} onChange={(e) => setPaymentForm({ ...paymentForm, amount: e.target.value })} placeholder="250" /></div><div className="form-grid" style={{ marginTop: 12 }}><div className="form-field"><label className="form-label">Date</label><input className="field" type="date" data-testid="input-payment-date" value={paymentForm.date} onChange={(e) => setPaymentForm({ ...paymentForm, date: e.target.value })} /></div><div className="form-field"><label className="form-label">Method</label><select className="select" data-testid="select-payment-method" value={paymentForm.method} onChange={(e) => setPaymentForm({ ...paymentForm, method: e.target.value })}><option>E-transfer</option><option>Cash</option><option>Card</option><option>Cheque</option><option>Money order</option><option>Wire</option><option>Other</option></select></div></div><div className="form-grid" style={{ marginTop: 12 }}><div className="form-field"><label className="form-label">Allocation</label><select className="select" data-testid="select-payment-allocation" value={paymentForm.allocationType} onChange={(e) => setPaymentForm({ ...paymentForm, allocationType: e.target.value })}><option>Installment</option><option>Retainer</option><option>Final Payment</option><option>Disbursement</option><option>General</option></select></div><div className="form-field"><label className="form-label">Received by <span className="muted">(required)</span></label><input className="field" data-testid="input-payment-received-by" value={paymentForm.receivedBy} onChange={(e) => setPaymentForm({ ...paymentForm, receivedBy: e.target.value })} placeholder="Who handled the money?" /><div className="muted" style={{ fontSize: 10, marginTop: 5 }}>Printed on the receipt and counted in the day book.</div></div></div><input className="field" style={{ marginTop: 12 }} data-testid="input-payment-reference" value={paymentForm.reference} onChange={(e) => setPaymentForm({ ...paymentForm, reference: e.target.value })} placeholder="Reference / transaction no. (optional)" /><input className="field" style={{ marginTop: 12 }} data-testid="input-payment-note" value={paymentForm.note} onChange={(e) => setPaymentForm({ ...paymentForm, note: e.target.value })} placeholder="Optional note" /><button className="button button-primary" data-testid="button-record-payment" disabled={payment.isPending || !paymentForm.amount || !paymentForm.receivedBy.trim()} onClick={addPayment}>{payment.isPending ? <Loader2 className="animate-spin" size={15} /> : <Plus size={15} />} Record payment</button>{payment.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }} data-testid="error-record-payment">{apiErrorText(payment.error, 'Payment was not recorded.')}</div>}{!payment.isError && lastReceipt && <div style={{ color: 'hsl(var(--chart-2))', fontSize: 11, marginTop: 8 }} data-testid="text-payment-receipt">Receipt {lastReceipt} issued.</div>}</div></section><section className="card detail-card"><div className="section-title">Add a note</div><div className="section-kicker">Leave a clear breadcrumb for future you.</div><div className="mini-form"><textarea className="textarea" data-testid="input-case-note" value={noteText} onChange={(e) => setNoteText(e.target.value)} placeholder="e.g. Client sent disclosure by email…" /><label className="check-row" data-testid="label-note-client-visible"><input type="checkbox" data-testid="checkbox-note-client-visible" checked={noteVisible} onChange={(e) => setNoteVisible(e.target.checked)} /><span>Share with client — appears on their portal page</span></label><button className="button button-primary" data-testid="button-add-note" disabled={note.isPending || !noteText.trim()} onClick={addNote}>{note.isPending ? <Loader2 className="animate-spin" size={15} /> : <NotebookPen size={15} />} Add note</button>{note.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }}>Note was not added.</div>}</div></section></div>
+      <div className="stack">
+        <section className="card detail-card" data-testid="section-payments">
+          <div className="section-head">
+            <div><div className="section-title">Payments</div><div className="section-kicker">A receipt number is issued automatically.</div></div>
+            <button className="button button-ghost" data-testid="button-toggle-payment-form" style={{ minHeight: 28, padding: '0 10px', whiteSpace: 'nowrap', flexShrink: 0 }} onClick={() => setShowPaymentForm((v) => !v)}>{showPaymentForm ? <X size={13} /> : <Plus size={13} />} {showPaymentForm ? 'Cancel' : 'Record payment'}</button>
+          </div>
+          {!payment.isError && lastReceipt && <div style={{ color: 'hsl(var(--chart-2))', fontSize: 12, marginBottom: showPaymentForm ? 12 : 0 }} data-testid="text-payment-receipt">Receipt {lastReceipt} issued.</div>}
+          {!showPaymentForm && !lastReceipt && <div className="muted" style={{ fontSize: 12, padding: '6px 0' }}>No payment recorded on this file yet.</div>}
+          {showPaymentForm && <div className="mini-form">
+            <div className="form-field"><label className="form-label">Amount (CAD)</label><input className="field" type="number" min="0.01" data-testid="input-payment-amount" value={paymentForm.amount} onChange={(e) => setPaymentForm({ ...paymentForm, amount: e.target.value })} placeholder="250" /></div>
+            <div className="form-grid" style={{ marginTop: 12 }}>
+              <div className="form-field"><label className="form-label">Date</label><input className="field" type="date" data-testid="input-payment-date" value={paymentForm.date} onChange={(e) => setPaymentForm({ ...paymentForm, date: e.target.value })} /></div>
+              <div className="form-field"><label className="form-label">Method</label><select className="select" data-testid="select-payment-method" value={paymentForm.method} onChange={(e) => setPaymentForm({ ...paymentForm, method: e.target.value })}><option>E-transfer</option><option>Cash</option><option>Card</option><option>Cheque</option><option>Money order</option><option>Wire</option><option>Other</option></select></div>
+            </div>
+            <div className="form-grid" style={{ marginTop: 12 }}>
+              <div className="form-field"><label className="form-label">Allocation</label><select className="select" data-testid="select-payment-allocation" value={paymentForm.allocationType} onChange={(e) => setPaymentForm({ ...paymentForm, allocationType: e.target.value })}><option>Installment</option><option>Retainer</option><option>Final Payment</option><option>Disbursement</option><option>General</option></select></div>
+              <div className="form-field"><label className="form-label">Received by <span className="muted">(required)</span></label><input className="field" data-testid="input-payment-received-by" value={paymentForm.receivedBy} onChange={(e) => setPaymentForm({ ...paymentForm, receivedBy: e.target.value })} placeholder="Who handled the money?" /><div className="muted" style={{ fontSize: 10, marginTop: 5 }}>Printed on the receipt and counted in the day book.</div></div>
+            </div>
+            <input className="field" style={{ marginTop: 12 }} data-testid="input-payment-reference" value={paymentForm.reference} onChange={(e) => setPaymentForm({ ...paymentForm, reference: e.target.value })} placeholder="Reference / transaction no. (optional)" />
+            <input className="field" style={{ marginTop: 12 }} data-testid="input-payment-note" value={paymentForm.note} onChange={(e) => setPaymentForm({ ...paymentForm, note: e.target.value })} placeholder="Optional note" />
+            <button className="button button-primary" data-testid="button-record-payment" disabled={payment.isPending || !paymentForm.amount || !paymentForm.receivedBy.trim()} onClick={addPayment}>{payment.isPending ? <Loader2 className="animate-spin" size={15} /> : <Plus size={15} />} Record payment</button>
+            {payment.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }} data-testid="error-record-payment">{apiErrorText(payment.error, 'Payment was not recorded.')}</div>}
+          </div>}
+        </section>
+        <section className="card detail-card" data-testid="section-notes">
+          <div className="section-head">
+            <div><div className="section-title">Notes</div><div className="section-kicker">Leave a clear breadcrumb for future you.</div></div>
+            <button className="button button-ghost" data-testid="button-toggle-note-form" style={{ minHeight: 28, padding: '0 10px', whiteSpace: 'nowrap', flexShrink: 0 }} onClick={() => setShowNoteForm((v) => !v)}>{showNoteForm ? <X size={13} /> : <Plus size={13} />} {showNoteForm ? 'Cancel' : 'Add note'}</button>
+          </div>
+          {showNoteForm && <div className="mini-form">
+            <textarea className="textarea" data-testid="input-case-note" value={noteText} onChange={(e) => setNoteText(e.target.value)} placeholder="e.g. Client sent disclosure by email…" />
+            <label className="check-row" data-testid="label-note-client-visible"><input type="checkbox" data-testid="checkbox-note-client-visible" checked={noteVisible} onChange={(e) => setNoteVisible(e.target.checked)} /><span>Share with client — appears on their portal page</span></label>
+            <button className="button button-primary" data-testid="button-add-note" disabled={note.isPending || !noteText.trim()} onClick={addNote}>{note.isPending ? <Loader2 className="animate-spin" size={15} /> : <NotebookPen size={15} />} Add note</button>
+            {note.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }}>Note was not added.</div>}
+          </div>}
+        </section>
+      </div>
     </div>
     {/* The paper copy the office prints for a physical file. Hidden on screen
         and the only thing left visible when the print dialog opens. */}
@@ -2727,15 +2594,7 @@ function ImportPage() {
   return <><PageHeader eyebrow="Migration / One-time" title="Bring in the old docket" copy="Preview your legacy rows before they become part of the system of record." /><div className="import-layout"><section className="card detail-card"><div className="section-title">1. Paste legacy rows</div><div className="section-kicker">CSV exports from Excel work best. Keep the first row as headers. Payment amounts such as pd500, paid 500, or received 500 are extracted automatically; status keywords like filed, withdrawn, or resummoned are detected from notes.</div><textarea className="textarea" data-testid="input-import-csv" style={{ minHeight: 170, marginTop: 18, fontFamily: 'var(--app-font-mono)', fontSize: 10 }} value={raw} onChange={(e) => setRaw(e.target.value)} placeholder={example} /><div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 11 }}><button className="button button-ghost" data-testid="button-use-example" onClick={() => setRaw(example)}><FileSpreadsheet size={15} /> Use example</button><button className="button button-accent" data-testid="button-preview-import" disabled={preview.isPending || !raw.trim()} onClick={parse}>{preview.isPending ? <Loader2 className="animate-spin" size={15} /> : <Search size={15} />} Preview rows</button></div>{preview.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 12 }}>The preview could not be generated. Check the CSV headers.</div>}</section><section className="card detail-card"><div className="section-title">2. Map columns and commit</div><div className="section-kicker">Columns are auto-detected where headers fit — adjust any assignment before committing.</div>{payload ? <><div className="form-grid" style={{ marginTop: 18 }}>{IMPORT_FIELDS.map((field) => <div className="form-field" key={field.key}><label className="form-label">{field.label}{field.required ? <span className="muted"> *</span> : ''}</label><select className="select" data-testid={`select-map-${field.key}`} value={mapping[field.key] || ''} onChange={(e) => setMapping((current) => ({ ...current, [field.key]: e.target.value }))}><option value="">Not mapped</option>{headers.map((header) => <option key={header} value={header}>{header}</option>)}</select></div>)}</div>{!mapping.clientName ? <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 10 }}>Map the client name column — rows without one are skipped.</div> : null}</> : null}{preview.data ? <><div className="stat-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)', marginTop: 18 }}><div className="stat-card" style={{ minHeight: 90 }}><div className="stat-label">Rows detected</div><div className="stat-value" data-testid="value-import-rows">{preview.data.rowCount}</div></div><div className="stat-card" style={{ minHeight: 90 }}><div className="stat-label">Fields mapped</div><div className="stat-value" data-testid="value-import-mapped">{Object.values(mapping).filter(Boolean).length}/{IMPORT_FIELDS.length}</div></div><div className="stat-card" style={{ minHeight: 90 }}><div className="stat-label">Showing sample</div><div className="stat-value">{preview.data.sample.length}</div></div></div><div className="table-scroll" style={{ marginTop: 18 }}><table className="data-table"><thead><tr>{Object.keys(preview.data.sample[0] || {}).slice(0, 5).map((key) => <th key={key}>{key}</th>)}</tr></thead><tbody>{preview.data.sample.map((row, index) => <tr key={index}>{Object.keys(preview.data.sample[0] || {}).slice(0, 5).map((key) => <td key={key} className="mono">{row[key] || '—'}</td>)}</tr>)}</tbody></table></div><button className="button button-primary" data-testid="button-commit-import" style={{ marginTop: 18 }} disabled={commit.isPending} onClick={commitRows}>{commit.isPending ? <Loader2 className="animate-spin" size={15} /> : <Check size={15} />} {progress ? `Importing ${progress.done} of ${progress.total}…` : `Commit ${preview.data.rowCount} rows`}</button></> : result ? <div className="empty-state"><div className="empty-icon"><Check size={20} /></div><h3>Import complete</h3><p>{result.imported} {result.imported === 1 ? 'row' : 'rows'} imported and {result.skipped} skipped. Your register is up to date.</p><button className="button button-ghost" data-testid="button-import-another" onClick={() => { setRaw(''); setPayload(null); setResult(null); setHeaders([]); setMapping({}); setFailure(null); setProgress(null); }}>Import another file</button></div> : <div className="dropzone" style={{ marginTop: 18 }}><div><Upload /><p>Preview will appear here</p><small>Rows, sample values, and validation status</small></div></div>}{commit.isError && !failure && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 12 }}>Import failed. No rows were changed.</div>}{failure && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 12 }} data-testid="status-import-failure">{failure}</div>}{commit.data && !result ? <div className="login-status" data-testid="status-import-success">Imported {commit.data.imported} rows; {commit.data.skipped} skipped.</div> : null}</section></div></>;
 }
 
-function Login() {
-  return <div className="login-page"><div className="login-signal"><Link href="/" data-testid="link-login-brand" style={{ color: 'inherit', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 10 }}><div className="brand-mark">TT</div><div><div className="brand-name">Docketline</div><div className="brand-sub">Ontario traffic law</div></div></Link><div className="login-quote">The calm behind every court date.</div><p className="login-note">A focused case desk for one practice, one source of truth, and fewer spreadsheet surprises.</p></div><div className="login-form-side"><SignIn routing="path" path={`${basePath}/sign-in`} signUpUrl={`${basePath}/sign-up`} appearance={clerkAppearance} /></div></div>;
-}
-
-function SignUpPage() {
-  return <div className="login-page"><div className="login-signal"><Link href="/" data-testid="link-signup-brand" style={{ color: 'inherit', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 10 }}><div className="brand-mark">TT</div><div><div className="brand-name">Docketline</div><div className="brand-sub">Ontario traffic law</div></div></Link><div className="login-quote">One practice. One source of truth.</div></div><div className="login-form-side"><SignUp routing="path" path={`${basePath}/sign-up`} signInUrl={`${basePath}/sign-in`} appearance={clerkAppearance} /></div></div>;
-}
-
-// ─── Public pages (token-authenticated, no Clerk) ───────────────────────────
+// ─── Public pages (token-authenticated, no sign-in) ───────────────────────────
 function PublicShell({ children }: { children: React.ReactNode }) {
   return <div className="portal-page"><div className="portal-wrap">{children}<div className="portal-foot"><div className="brand-mark" style={{ width: 22, height: 22, fontSize: 9 }}>TT</div><div><strong>Docketline</strong> · Ontario traffic law</div></div></div></div>;
 }
@@ -3154,70 +3013,24 @@ function SignPage() {
 }
 
 const appRoutes = (
-  <Switch><Route path="/" component={Dashboard} /><Route path="/cases/new" component={NewCase} /><Route path="/cases/:id" component={CaseDetailPage} /><Route path="/cases" component={Cases} /><Route path="/clients/:id" component={ClientDetailPage} /><Route path="/clients" component={Clients} /><Route path="/reports" component={Reports} /><Route path="/invoices/new" component={NewInvoicePage} /><Route path="/invoices/:id/edit" component={EditInvoicePage} /><Route path="/invoices/:id" component={InvoiceDetailPage} /><Route path="/invoices" component={InvoicesPage} /><Route path="/expenses" component={ExpensesPage} /><Route path="/appointments" component={AppointmentsPage} /><Route path="/conflict-check" component={ConflictCheckerPage} /><Route path="/import" component={ImportPage} /><Route path="/team" component={TeamPage} /><Route component={() => <EmptyState title="Page not found" copy="That docket page does not exist." action={<Link href="/" className="button button-primary" data-testid="link-not-found-home">Back to overview</Link>} />} /></Switch>
+  <Switch><Route path="/" component={Dashboard} /><Route path="/cases/new" component={NewCase} /><Route path="/cases/:id" component={CaseDetailPage} /><Route path="/cases" component={Cases} /><Route path="/clients/:id" component={ClientDetailPage} /><Route path="/clients" component={Clients} /><Route path="/reports" component={Reports} /><Route path="/invoices/new" component={NewInvoicePage} /><Route path="/invoices/:id/edit" component={EditInvoicePage} /><Route path="/invoices/:id" component={InvoiceDetailPage} /><Route path="/invoices" component={InvoicesPage} /><Route path="/expenses" component={ExpensesPage} /><Route path="/appointments" component={AppointmentsPage} /><Route path="/conflict-check" component={ConflictCheckerPage} /><Route path="/import" component={ImportPage} /><Route path="/team" component={TeamPage} /><Route path="/account" component={AccountPage} /><Route component={() => <EmptyState title="Page not found" copy="That docket page does not exist." action={<Link href="/" className="button button-primary" data-testid="link-not-found-home">Back to overview</Link>} />} /></Switch>
 );
 
-// Clerk can fail to load for good reasons (secret not deployed, proxy off).
-// Without a deadline the app sits on skeletons with no explanation, so give
-// the failure a name and a way out instead of spinning forever.
-function ClerkGate() {
-  const { isLoaded, isSignedIn } = useAuth();
-  const [stalled, setStalled] = useState(false);
-  useEffect(() => {
-    if (isLoaded) {
-      setStalled(false);
-      return;
-    }
-    const timer = setTimeout(() => setStalled(true), 12000);
-    return () => clearTimeout(timer);
-  }, [isLoaded]);
-  if (!isLoaded) {
-    if (!stalled) return <div className="login-page"><LoadingState rows={4} /></div>;
-    return (
-      <div className="login-page">
-        <div className="card" data-testid="state-auth-unavailable" style={{ padding: 30, maxWidth: 470 }}>
-          <div className="eyebrow">Sign-in</div>
-          <h1 className="page-title" style={{ fontSize: 24 }}>The sign-in service did not load</h1>
-          <p className="page-copy">
-            This deployment is set to use Clerk, but the browser could not fetch it from this domain.{' '}
-            {authMissingEnv.length
-              ? `The server is missing ${authMissingEnv.join(' and ')}.`
-              : `Check that /__clerk answers with JSON.`}
-          </p>
-          <button className="button button-primary" style={{ marginTop: 18 }} onClick={() => window.location.reload()}>Reload</button>
-        </div>
-      </div>
-    );
-  }
-  if (!isSignedIn) return <RedirectToSignIn redirectUrl={basePath || '/'} />;
+function ProtectedRoutes() {
+  const { status } = useAuthState();
+  if (!status) return <div className="login-page"><LoadingState rows={4} /></div>;
+  if (!status.signedIn) return <Redirect to="/sign-in" />;
   return <Shell>{appRoutes}</Shell>;
 }
 
-function ProtectedRoutes() {
-  if (demoMode) return <Shell>{appRoutes}</Shell>;
-  return <ClerkGate />;
-}
-
-// Attach the Clerk session JWT to every API request as a Bearer token. Without
-// this the SPA relies solely on same-origin __session cookies, which only exist
-// when Clerk's proxy is active — direct pk_test dev hits send no cookie, so the
-// API 401s every call. The getter returns null when signed out (no header).
-function AuthTokenBridge() {
-  const { getToken } = useAuth();
-  useEffect(() => {
-    setAuthTokenGetter(async () => (await getToken()) ?? null);
-    return () => { setAuthTokenGetter(null); };
-  }, [getToken]);
-  return null;
-}
-
 function Router() {
+  const { status } = useAuthState();
+  const signedIn = !!status?.signedIn;
   return <Switch>
     <Route path="/login" component={() => <Redirect to="/sign-in" />} />
-    {/* Clerk components need ClerkProvider; in demo mode bounce to the dashboard */}
-    <Route path="/sign-in/*?" component={demoMode ? () => <Redirect to="/" /> : Login} />
-    <Route path="/sign-up/*?" component={demoMode ? () => <Redirect to="/" /> : SignUpPage} />
-    {/* Public token-authenticated pages — no Clerk session needed */}
+    <Route path="/sign-in/*?" component={signedIn ? () => <Redirect to="/" /> : SignInPage} />
+    <Route path="/sign-up/*?" component={signedIn ? () => <Redirect to="/" /> : SignUpPage} />
+    {/* Public token-authenticated pages — no sign-in needed */}
     <Route path="/portal/:token" component={PortalPage} />
     <Route path="/sign/:token" component={SignPage} />
     <Route component={ProtectedRoutes} />
@@ -3229,63 +3042,28 @@ function RoutedErrorBoundary({ children }: { children: React.ReactNode }) {
   return <ErrorBoundary resetKey={location}>{children}</ErrorBoundary>;
 }
 
-// The server, not the bundle, decides whether this deployment asks for a
-// login. A Clerk build talking to a demo API used to wait for a proxy that was
-// never mounted, which is exactly the endless skeleton this screen replaced.
-function App() {
-  const [authMode, setAuthMode] = useState<'checking' | 'demo' | 'clerk' | 'unreachable'>('checking');
-  const [authInfo, setAuthInfo] = useState<{ proxy?: boolean; missing?: string[] }>({});
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch(`${basePath}/api/auth-mode`, { headers: { accept: 'application/json' } })
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
-      .then((body: { demo?: boolean; proxy?: boolean; missing?: string[] }) => {
-        if (cancelled) return;
-        setAuthMode(body.demo ? 'demo' : 'clerk');
-        setAuthInfo({ proxy: body.proxy, missing: body.missing });
-      })
-      .catch(() => {
-        // API unreachable: trust the build so a network blip does not turn a
-        // working Clerk deployment into an error page.
-        if (!cancelled) setAuthMode(rawClerkPubKey ? 'clerk' : import.meta.env.DEV ? 'demo' : 'unreachable');
-      });
-    return () => { cancelled = true; };
-  }, []);
-
-  if (authMode === 'checking') return <div className="login-page"><LoadingState rows={4} /></div>;
-
-  const problem = authMode === 'unreachable'
-    ? { title: 'The workspace did not answer', copy: 'This page could not reach the API, so it cannot tell whether a login is required. Check the deployment, then reload.' }
-    : authMode === 'clerk' && !clerkPubKey
-      ? { title: 'Sign-in is not configured', copy: 'This build has no Clerk publishable key and the API expects a signed-in user. Set VITE_CLERK_PUBLISHABLE_KEY (pk_live) and redeploy.' }
-      : authMode === 'clerk' && authInfo.proxy === false
-        ? {
-            title: 'Sign-in is not configured',
-            copy: `The API is ready for Clerk, but ${authInfo.missing?.length ? authInfo.missing.join(' and ') : 'CLERK_SECRET_KEY'} is not set on this deployment, so the browser cannot load ClerkJS. Add it in Vercel for the Production environment, then redeploy.`,
-          }
-        : null;
-  if (problem) {
+function AuthBoot() {
+  const { status, error, refresh } = useAuthState();
+  if (error && !status) {
     return (
       <div className="login-page">
         <div className="card" data-testid="state-boot-problem" style={{ padding: 30, maxWidth: 470 }}>
           <div className="eyebrow">Connection</div>
-          <h1 className="page-title" style={{ fontSize: 24 }}>{problem.title}</h1>
-          <p className="page-copy">{problem.copy}</p>
-          <button className="button button-primary" style={{ marginTop: 18 }} onClick={() => window.location.reload()}>Reload</button>
+          <h1 className="page-title" style={{ fontSize: 24 }}>The workspace did not answer</h1>
+          <p className="page-copy">This page could not reach the server. Check the connection, then try again.</p>
+          <button className="button button-primary" style={{ marginTop: 18 }} onClick={() => void refresh()}>Try again</button>
         </div>
       </div>
     );
   }
+  if (!status) return <div className="login-page"><LoadingState rows={4} /></div>;
+  // Children read this while they render, so set it before returning.
+  demoMode = status.demo;
+  return <WouterRouter base={basePath}><RoutedErrorBoundary><Router /></RoutedErrorBoundary><Toaster /></WouterRouter>;
+}
 
-  // Children read these while they render, so set them before returning.
-  demoMode = authMode === 'demo';
-  authMissingEnv = authInfo.missing ?? [];
-
-  if (demoMode) {
-    return <QueryClientProvider client={queryClient}><WouterRouter base={basePath}><RoutedErrorBoundary><Router /></RoutedErrorBoundary><Toaster /></WouterRouter></QueryClientProvider>;
-  }
-  return <QueryClientProvider client={queryClient}><WouterRouter base={basePath}><ClerkProvider publishableKey={clerkPubKey} proxyUrl={clerkProxyUrl} appearance={clerkAppearance} signInUrl={`${basePath}/sign-in`} signUpUrl={`${basePath}/sign-up`}><AuthTokenBridge /><RoutedErrorBoundary><Router /></RoutedErrorBoundary></ClerkProvider><Toaster /></WouterRouter></QueryClientProvider>;
+function App() {
+  return <QueryClientProvider client={queryClient}><AuthProvider><AuthBoot /></AuthProvider></QueryClientProvider>;
 }
 
 export default App;

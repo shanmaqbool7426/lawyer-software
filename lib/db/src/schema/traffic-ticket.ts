@@ -183,10 +183,16 @@ const documentSchema = new Schema(
     type: { type: String, default: null },
     size: { type: Number, required: true, default: 0 },
     dataUrl: { type: String, required: true },
+    // Which paper this is (ticket, disclosure, licence…). Older rows have none;
+    // the API infers one from the file name until someone re-files it.
+    category: { type: String, default: null },
+    uploadedBy: { type: String, default: null },
     uploadedAt: { type: Date, default: () => new Date() },
   },
   { versionKey: false },
 );
+
+documentSchema.index({ tenantId: 1, caseId: 1, category: 1 });
 
 const organizationSchema = new Schema(
   {
@@ -236,6 +242,10 @@ const signatureRequestSchema = new Schema(
     sentAt: { type: Date, default: null },
     sendCount: { type: Number, default: 0 },
     signedAt: { type: Date, default: null },
+    // Where the signed copy was filed on the case, plus who/where signed it.
+    signedDocumentId: { type: String, default: null },
+    signerIp: { type: String, default: null },
+    signerUserAgent: { type: String, default: null },
     createdAt: { type: Date, default: () => new Date() },
   },
   { versionKey: false },
@@ -314,6 +324,27 @@ const memberSchema = new Schema(
 );
 memberSchema.index({ tenantId: 1, clerkUserId: 1 }, { unique: true });
 
+// ─── Login accounts ─────────────────────────────────────────────────────────
+// One row per person who can sign in, independent of workspace. A Member row
+// links an account to a workspace through Member.clerkUserId, which now holds
+// the User.id (the field keeps its old name so existing rows stay valid).
+// tokenVersion is bumped on a password change so older sessions stop working.
+const userSchema = new Schema(
+  {
+    id: { type: String, required: true, unique: true, index: true, default: uid },
+    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    name: { type: String, required: true },
+    passwordHash: { type: String, required: true },
+    tokenVersion: { type: Number, required: true, default: 0 },
+    // The workspace whose owner created this login from the Team page; null for
+    // the self-registered first account. Only that workspace may reset it.
+    createdByTenant: { type: String, default: null },
+    lastLoginAt: { type: Date, default: null },
+    createdAt: { type: Date, default: () => new Date() },
+  },
+  { versionKey: false },
+);
+
 export type Client = InferSchemaType<typeof clientSchema>;
 export type Case = InferSchemaType<typeof caseSchema>;
 export type Payment = InferSchemaType<typeof paymentSchema>;
@@ -326,6 +357,7 @@ export type SignatureRequest = InferSchemaType<typeof signatureRequestSchema>;
 export type InvoiceItem = InferSchemaType<typeof invoiceItemSchema>;
 export type Invoice = InferSchemaType<typeof invoiceSchema>;
 export type Member = InferSchemaType<typeof memberSchema>;
+export type User = InferSchemaType<typeof userSchema>;
 
 export const ClientModel: Model<Client> = model<Client>("Client", clientSchema);
 export const CaseModel: Model<Case> = model<Case>("Case", caseSchema);
@@ -338,6 +370,7 @@ export const TrustEntryModel: Model<TrustEntry> = model<TrustEntry>("TrustEntry"
 export const SignatureRequestModel: Model<SignatureRequest> = model<SignatureRequest>("SignatureRequest", signatureRequestSchema);
 export const InvoiceModel: Model<Invoice> = model<Invoice>("Invoice", invoiceSchema);
 export const MemberModel: Model<Member> = model<Member>("Member", memberSchema);
+export const UserModel: Model<User> = model<User>("User", userSchema);
 
 // ─── Expense ─────────────────────────────────────────────────────────────────
 export const EXPENSE_CATEGORIES = [

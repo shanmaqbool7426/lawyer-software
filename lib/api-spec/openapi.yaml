@@ -744,6 +744,36 @@ paths:
                 $ref: "#/components/schemas/DocumentContent"
         "404":
           description: Case or document not found
+    patch:
+      operationId: updateDocument
+      tags: [documents]
+      summary: Re-file or rename a document
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: documentId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DocumentUpdate"
+      responses:
+        "200":
+          description: Updated document
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentSummary"
+        "404":
+          description: Case or document not found
     delete:
       operationId: deleteDocument
       tags: [documents]
@@ -1238,6 +1268,10 @@ components:
         assignedTo: { type: ["string", "null"] }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+        documentCategories:
+          type: array
+          description: Distinct document categories on file. Filled on the case list.
+          items: { $ref: "#/components/schemas/DocumentCategory" }
     CaseInput:
       type: object
       required: [clientId, intakeDate, offenceDate, status, totalFee]
@@ -1418,9 +1452,13 @@ components:
         date: { type: string, format: date }
         outcome: { type: string }
         notes: { type: string }
+    DocumentCategory:
+      type: string
+      description: Which paper in the case file this is. Drives the case-file checklist.
+      enum: [ticket, licence, photo_id, filing, court_notice, disclosure_request, disclosure, suspension, vehicle, abstract, retainer, evidence, correspondence, outcome, other]
     DocumentSummary:
       type: object
-      required: [id, caseId, name, size, uploadedAt]
+      required: [id, caseId, name, size, uploadedAt, category]
       properties:
         id: { type: string }
         caseId: { type: string }
@@ -1428,6 +1466,7 @@ components:
         type: { type: ["string", "null"] }
         size: { type: number, minimum: 0 }
         uploadedAt: { type: string, format: date-time }
+        category: { $ref: "#/components/schemas/DocumentCategory" }
     DocumentInput:
       type: object
       required: [name, dataUrl]
@@ -1436,6 +1475,12 @@ components:
         type: { type: string }
         size: { type: number, minimum: 0 }
         dataUrl: { type: string, minLength: 1, maxLength: 8000000 }
+        category: { $ref: "#/components/schemas/DocumentCategory" }
+    DocumentUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        category: { $ref: "#/components/schemas/DocumentCategory" }
     DocumentContent:
       allOf:
         - $ref: "#/components/schemas/DocumentSummary"

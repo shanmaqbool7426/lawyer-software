@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
-import { randomBytes } from "node:crypto";
-import { clerkClient } from "@clerk/express";
-import { MemberModel } from "@workspace/db";
+import { randomUUID } from "node:crypto";
+import { MemberModel, UserModel } from "@workspace/db";
+import { hashPassword, tempPassword } from "../lib/auth";
 import { isModuleKey, MODULES, MODULE_KEYS } from "../lib/modules";
 import {
   currentMember,
@@ -39,27 +39,6 @@ function view(row: MemberRow) {
     lastSeenAt: row.lastSeenAt ?? null,
     createdAt: row.createdAt,
   };
-}
-
-/** A password an owner can read out loud and that Clerk will accept. */
-function tempPassword(): string {
-  const lower = "abcdefghijkmnopqrstuvwxyz";
-  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-  const digits = "23456789";
-  const pick = (source: string, count: number) =>
-    Array.from(randomBytes(count), (byte) => source[byte % source.length]).join("");
-  // 16 characters with mixed case, digits and a symbol: the Clerk instance
-  // requires 15+, and 0/O and 1/l are left out so it can be read over the phone.
-  return `${pick(upper, 4)}${pick(lower, 6)}${pick(digits, 5)}!`;
-}
-
-/** Clerk's own explanation is far more useful than its generic status text. */
-function clerkDetail(err: unknown, fallback: string): string {
-  const errors = (err as { errors?: Array<{ longMessage?: string; message?: string }> })?.errors;
-  const first = Array.isArray(errors) ? errors[0] : undefined;
-  const detail = first?.longMessage || first?.message;
-  if (detail) return detail;
-  return err instanceof Error && err.message ? err.message : fallback;
 }
 
 function cleanPermissions(value: unknown): string[] {
@@ -114,30 +93,24 @@ router.post("/team", requireOwner, async (req, res): Promise<void> => {
     return;
   }
 
-  const [firstName, ...rest] = name.split(/\s+/);
-  let clerkUserId: string | null = null;
+  // An existing login (someone already on another workspace) is linked rather
+  // than duplicated; anyone new gets a one-time password to read out to them.
+  let clerkUserId: string;
   let password: string | null = null;
-
-  try {
-    // An existing login (the owner's own, or someone who signed up earlier) is
-    // linked rather than duplicated; anyone new gets a one-time password.
-    const existing = await clerkClient.users.getUserList({ emailAddress: [email] });
-    if (existing.data.length > 0) {
-      clerkUserId = existing.data[0].id;
-    } else {
-      password = tempPassword();
-      const created = await clerkClient.users.createUser({
-        emailAddress: [email],
-        password,
-        firstName: firstName || undefined,
-        lastName: rest.join(" ") || undefined,
-        skipPasswordChecks: false,
-      });
-      clerkUserId = created.id;
-    }
-  } catch (err) {
-    res.status(400).json({ error: `Could not create the login: ${clerkDetail(err, "Clerk rejected the account.")}` });
-    return;
+  const existing = await UserModel.findOne({ email }).select("id").lean<{ id: string }>();
+  if (existing) {
+    clerkUserId = existing.id;
+  } else {
+    password = tempPassword();
+    const created = await UserModel.create({
+      id: randomUUID(),
+      email,
+      name,
+      passwordHash: await hashPassword(password),
+      tokenVersion: 0,
+      createdByTenant: tenantId,
+    });
+    clerkUserId = created.id;
   }
 
   const alreadyMember = await MemberModel.findOne({ tenantId, clerkUserId }).lean<MemberRow>();
@@ -199,7 +172,7 @@ router.patch("/team/:id", requireOwner, async (req, res): Promise<void> => {
 });
 
 // ─── Remove a member ─────────────────────────────────────────────────────────
-// The login stays in Clerk so the same person can be re-added later; only the
+// The login itself is kept so the same person can be re-added later; only the
 // workspace membership is withdrawn.
 router.delete("/team/:id", requireOwner, async (req, res): Promise<void> => {
   const row = await MemberModel.findOne({ tenantId: tenantOf(res), id: req.params.id }).lean<MemberRow>();
@@ -226,12 +199,32 @@ router.post("/team/:id/password", requireOwner, async (req, res): Promise<void> 
     res.status(404).json({ error: "Team member not found" });
     return;
   }
-  const password = tempPassword();
-  try {
-    await clerkClient.users.updateUser(row.clerkUserId, { password });
-  } catch (err) {
-    res.status(400).json({ error: `Could not reset the password: ${clerkDetail(err, "Clerk rejected the password change.")}` });
+  // The login is found by id, or by email for a member added before built-in
+  // accounts (their id is an old Clerk one). Without either, one is made now.
+  let user = await UserModel.findOne({ id: row.clerkUserId }).lean<{ id: string; createdByTenant?: string | null; tokenVersion: number }>();
+  if (!user && row.email) {
+    user = await UserModel.findOne({ email: row.email }).lean();
+  }
+  // A login made by another workspace, or the person's own sign-up, is theirs:
+  // resetting it here would let one owner take over someone else's account.
+  if (user && user.createdByTenant !== tenantOf(res)) {
+    res.status(409).json({ error: `${row.name} manages their own password. They can change it after signing in, or use the password they set up.` });
     return;
+  }
+  if (!user && !row.email) {
+    res.status(400).json({ error: "Add an email for this person before giving them a password." });
+    return;
+  }
+  const password = tempPassword();
+  const passwordHash = await hashPassword(password);
+  if (user) {
+    // Bumping the version signs them out everywhere the old password was used.
+    await UserModel.updateOne({ id: user.id }, { $set: { passwordHash }, $inc: { tokenVersion: 1 } });
+  } else {
+    user = (await UserModel.create({ id: randomUUID(), email: row.email!, name: row.name, passwordHash, tokenVersion: 0, createdByTenant: tenantOf(res) })).toObject() as never;
+  }
+  if (row.clerkUserId !== user!.id) {
+    await MemberModel.updateOne({ id: row.id }, { $set: { clerkUserId: user!.id } });
   }
   res.json({ password });
 });

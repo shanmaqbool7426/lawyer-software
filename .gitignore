@@ -59,3 +59,18 @@ qa-shots/
 .env.local
 .env.*.local
 .clerk/
+
+# Local MongoDB data directory (never commit the database or its journals)
+tmp-mongo/
+
+# Runtime and install logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Python bytecode
+__pycache__/
+*.pyc
+
+# Local agent harness scratch data
+.conversation/hall9/

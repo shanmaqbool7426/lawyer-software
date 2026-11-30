@@ -461,7 +461,8 @@ export const ListCasesResponse = zod.object({
   "tags": zod.array(zod.string()).optional(),
   "assignedTo": zod.string().nullish(),
   "createdAt": zod.coerce.date(),
-  "updatedAt": zod.coerce.date()
+  "updatedAt": zod.coerce.date(),
+  "documentCategories": zod.array(zod.enum(["ticket", "licence", "photo_id", "filing", "court_notice", "disclosure_request", "disclosure", "suspension", "vehicle", "abstract", "retainer", "evidence", "correspondence", "outcome", "other"])).optional()
 })),
   "total": zod.number(),
   "page": zod.number(),
@@ -982,7 +983,8 @@ export const ListCaseDocumentsResponse = zod.object({
   "name": zod.string(),
   "type": zod.string().nullish(),
   "size": zod.number().min(listCaseDocumentsResponseDataItemSizeMin),
-  "uploadedAt": zod.coerce.date()
+  "uploadedAt": zod.coerce.date(),
+  "category": zod.enum(["ticket", "licence", "photo_id", "filing", "court_notice", "disclosure_request", "disclosure", "suspension", "vehicle", "abstract", "retainer", "evidence", "correspondence", "outcome", "other"])
 }))
 })
 
@@ -1005,7 +1007,8 @@ export const CreateDocumentBody = zod.object({
   "name": zod.string().min(1),
   "type": zod.string().optional(),
   "size": zod.number().min(createDocumentBodySizeMin).optional(),
-  "dataUrl": zod.string().min(1).max(createDocumentBodyDataUrlMax)
+  "dataUrl": zod.string().min(1).max(createDocumentBodyDataUrlMax),
+  "category": zod.enum(["ticket", "licence", "photo_id", "filing", "court_notice", "disclosure_request", "disclosure", "suspension", "vehicle", "abstract", "retainer", "evidence", "correspondence", "outcome", "other"]).optional()
 })
 
 export const createDocumentResponseSizeMin = 0;
@@ -1018,7 +1021,8 @@ export const CreateDocumentResponse = zod.object({
   "name": zod.string(),
   "type": zod.string().nullish(),
   "size": zod.number().min(createDocumentResponseSizeMin),
-  "uploadedAt": zod.coerce.date()
+  "uploadedAt": zod.coerce.date(),
+  "category": zod.enum(["ticket", "licence", "photo_id", "filing", "court_notice", "disclosure_request", "disclosure", "suspension", "vehicle", "abstract", "retainer", "evidence", "correspondence", "outcome", "other"])
 })
 
 
@@ -1041,10 +1045,37 @@ export const GetDocumentResponse = zod.object({
   "name": zod.string(),
   "type": zod.string().nullish(),
   "size": zod.number().min(getDocumentResponseOneSizeMin),
-  "uploadedAt": zod.coerce.date()
+  "uploadedAt": zod.coerce.date(),
+  "category": zod.enum(["ticket", "licence", "photo_id", "filing", "court_notice", "disclosure_request", "disclosure", "suspension", "vehicle", "abstract", "retainer", "evidence", "correspondence", "outcome", "other"])
 }).and(zod.object({
   "dataUrl": zod.string()
 }))
+
+
+/**
+ * @summary Re-file or rename a document
+ */
+export const UpdateDocumentParams = zod.object({
+  "id": zod.coerce.string(),
+  "documentId": zod.coerce.string()
+})
+
+export const UpdateDocumentBody = zod.object({
+  "name": zod.string().min(1).max(200).optional(),
+  "category": zod.enum(["ticket", "licence", "photo_id", "filing", "court_notice", "disclosure_request", "disclosure", "suspension", "vehicle", "abstract", "retainer", "evidence", "correspondence", "outcome", "other"]).optional()
+})
+
+export const updateDocumentResponseSizeMin = 0;
+
+export const UpdateDocumentResponse = zod.object({
+  "id": zod.string(),
+  "caseId": zod.string(),
+  "name": zod.string(),
+  "type": zod.string().nullish(),
+  "size": zod.number().min(updateDocumentResponseSizeMin),
+  "uploadedAt": zod.coerce.date(),
+  "category": zod.enum(["ticket", "licence", "photo_id", "filing", "court_notice", "disclosure_request", "disclosure", "suspension", "vehicle", "abstract", "retainer", "evidence", "correspondence", "outcome", "other"])
+})
 
 
 /**
@@ -1345,7 +1376,8 @@ export const GetPortalViewResponse = zod.object({
   "name": zod.string(),
   "type": zod.string().nullish(),
   "size": zod.number().min(getPortalViewResponseCasesItemDocumentsItemSizeMin),
-  "uploadedAt": zod.coerce.date()
+  "uploadedAt": zod.coerce.date(),
+  "category": zod.enum(["ticket", "licence", "photo_id", "filing", "court_notice", "disclosure_request", "disclosure", "suspension", "vehicle", "abstract", "retainer", "evidence", "correspondence", "outcome", "other"]).optional()
 }))
 }))
 })

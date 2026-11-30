@@ -17,6 +17,9 @@ import {
   DeleteClientParams,
   DeleteCourtDateParams,
   DeleteDocumentParams,
+  UpdateDocumentBody,
+  UpdateDocumentParams,
+  UpdateDocumentResponse,
   DeleteNoteParams,
   GetCaseParams,
   GetClientParams,
@@ -118,9 +121,12 @@ import {
   toCase,
 } from "../lib/traffic";
 import { getDefaultOrganization, randomToken } from "../lib/tenancy";
-import { firmDay, utcDayStart } from "../lib/firmTime";
+import { firmDay, FIRM_TZ, utcDayStart } from "../lib/firmTime";
+import { DOCUMENT_CATEGORY_LABELS, documentCategoryOf, guessDocumentCategory } from "../lib/documents";
 import { isEmailConfigured, portalLinkEmailHtml, sendEmail, signatureRequestEmailHtml } from "../lib/email";
 import { mirrorCourtDate, removeCourtMirror, refreshCourtMirrorForCase, removeCourtMirrorsForCase } from "../lib/courtSchedule";
+import { buildSignedRetainerPdf } from "../lib/retainerPdf";
+import { logger } from "../lib/logger";
 
 const router: IRouter = Router();
 // Token-authenticated routes mounted without the Clerk/userId guard.
@@ -454,10 +460,23 @@ router.get("/cases", async (req, res): Promise<void> => {
   const total = allCases.length;
   const start = (page - 1) * limit;
   const pagedCases = allCases.slice(start, start + limit);
+  // What paperwork each listed file holds, so the register can flag a case
+  // with no ticket on file. Only the visible page is looked up.
+  const docRows = pagedCases.length
+    ? await DocumentModel.find({ tenantId, caseId: { $in: pagedCases.map((item) => item.id) } })
+        .select("caseId name category")
+        .lean()
+    : [];
+  const categoriesByCase = new Map<string, Set<string>>();
+  for (const doc of docRows) {
+    const set = categoriesByCase.get(doc.caseId) ?? new Set<string>();
+    set.add(documentCategoryOf(doc));
+    categoriesByCase.set(doc.caseId, set);
+  }
 
   res.json(
     ListCasesResponse.parse({
-      data: pagedCases,
+      data: pagedCases.map((item) => ({ ...item, documentCategories: Array.from(categoriesByCase.get(item.id) ?? []) })),
       total,
       page,
       pageSize: limit,
@@ -1025,6 +1044,7 @@ function plainDocument(doc: {
   type?: string | null;
   size: number;
   uploadedAt: Date;
+  category?: string | null;
 }) {
   return {
     id: doc.id,
@@ -1033,8 +1053,12 @@ function plainDocument(doc: {
     type: doc.type ?? null,
     size: doc.size,
     uploadedAt: doc.uploadedAt,
+    category: documentCategoryOf(doc),
   };
 }
+
+const memberName = (res: { locals: Record<string, unknown> }) =>
+  (res.locals as { member?: { name?: string } }).member?.name || "Admin";
 
 router.get("/cases/:id/documents", async (req, res): Promise<void> => {
   const tenantId = tenantOf(res);
@@ -1067,23 +1091,81 @@ router.post("/cases/:id/documents", async (req, res): Promise<void> => {
     res.status(400).json({ error: parsed.error.message });
     return;
   }
-  const caseItem = await CaseModel.findOne({ id: params.data.id, tenantId }).lean();
+  // A deleted matter is off the docket; paper hung on it would be invisible.
+  const caseItem = await CaseModel.findOne({ id: params.data.id, tenantId, isDeleted: { $ne: true } }).lean();
   if (!caseItem) {
     res.status(404).json({ error: "Case not found" });
     return;
   }
   const data = parsed.data;
+  if (!/^data:[\w.+-]+\/[\w.+-]+;base64,/.test(data.dataUrl)) {
+    res.status(400).json({ error: "The file did not arrive intact. Pick it again." });
+    return;
+  }
+  const category = data.category ?? guessDocumentCategory(data.name);
+  const author = memberName(res);
   const doc = await DocumentModel.create({
     id: randomUUID(),
     tenantId,
     caseId: params.data.id,
-    name: data.name,
+    name: data.name.trim().slice(0, 200),
     type: data.type || null,
     size: data.size ?? 0,
     dataUrl: data.dataUrl,
+    category,
+    uploadedBy: author,
   });
-  await CaseModel.updateOne({ id: params.data.id, tenantId }, { $set: { updatedAt: new Date() } });
+
+  // The paper is the evidence of the date. When the disclosure package (or the
+  // request for it) lands on the file and nobody has dated it yet, date it now
+  // so the docket and the disclosure chase stop asking.
+  const caseSet: Record<string, unknown> = { updatedAt: new Date() };
+  const today = firmDay(new Date());
+  if (category === "disclosure" && !caseItem.disclosureReceivedDate) {
+    caseSet.disclosureReceivedDate = today;
+  }
+  if (category === "disclosure_request" && !caseItem.disclosureRequestedDate) {
+    caseSet.disclosureRequestedDate = today;
+  }
+  await CaseModel.updateOne({ id: params.data.id, tenantId }, { $set: caseSet });
+  if (caseSet.disclosureReceivedDate) {
+    await addNote(tenantId, caseItem.id, `Disclosure received — "${doc.name}" added to the file.`, author);
+  } else if (caseSet.disclosureRequestedDate) {
+    await addNote(tenantId, caseItem.id, `Disclosure requested — "${doc.name}" added to the file.`, author);
+  }
   res.status(201).json(CreateDocumentResponse.parse(plainDocument(doc.toObject() as any)));
+});
+
+router.patch("/cases/:id/documents/:documentId", async (req, res): Promise<void> => {
+  const tenantId = tenantOf(res);
+  const params = UpdateDocumentParams.safeParse(req.params);
+  const parsed = UpdateDocumentBody.safeParse(req.body);
+  if (!params.success) {
+    res.status(400).json({ error: params.error.message });
+    return;
+  }
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.message });
+    return;
+  }
+  const $set: Record<string, unknown> = {};
+  if (parsed.data.category) $set.category = parsed.data.category;
+  if (parsed.data.name?.trim()) $set.name = parsed.data.name.trim();
+  if (!Object.keys($set).length) {
+    res.status(400).json({ error: "Nothing to change" });
+    return;
+  }
+  const updated = await DocumentModel.findOneAndUpdate(
+    { id: params.data.documentId, caseId: params.data.id, tenantId },
+    { $set },
+    { new: true, projection: { dataUrl: 0 } },
+  ).lean();
+  if (!updated) {
+    res.status(404).json({ error: "Document not found" });
+    return;
+  }
+  await CaseModel.updateOne({ id: params.data.id, tenantId }, { $set: { updatedAt: new Date() } });
+  res.json(UpdateDocumentResponse.parse(plainDocument(updated as any)));
 });
 
 router.get("/cases/:id/documents/:documentId", async (req, res): Promise<void> => {
@@ -1132,6 +1214,9 @@ router.delete("/cases/:id/documents/:documentId", async (req, res): Promise<void
     return;
   }
   await CaseModel.updateOne({ id: parsed.data.id, tenantId }, { $set: { updatedAt: new Date() } });
+  // A paper leaving the file is part of the file's history.
+  const label = DOCUMENT_CATEGORY_LABELS[documentCategoryOf(removed)];
+  await addNote(tenantId, caseItem.id, `Document removed — ${label}: "${removed.name}".`, memberName(res));
   res.sendStatus(204);
 });
 
@@ -2094,6 +2179,7 @@ publicRouter.get("/portal/:token", async (req, res): Promise<void> => {
               type: doc.type ?? null,
               size: doc.size,
               uploadedAt: doc.uploadedAt,
+              category: documentCategoryOf(doc),
             })),
         };
       }),
@@ -2224,6 +2310,14 @@ publicRouter.post("/sign/:token", async (req, res): Promise<void> => {
     res.status(409).json({ error: "This document has already been signed" });
     return;
   }
+  // The pad sends a PNG data URL; anything much larger is not a signature.
+  if (parsed.data.signatureData.length > 3_000_000) {
+    res.status(413).json({ error: "Signature image is too large" });
+    return;
+  }
+  const signedAt = new Date();
+  const signerIp = req.ip ?? null;
+  const signerUserAgent = req.header("user-agent") ?? null;
   await SignatureRequestModel.updateOne(
     { id: request.id },
     {
@@ -2232,16 +2326,98 @@ publicRouter.post("/sign/:token", async (req, res): Promise<void> => {
         signerName: parsed.data.signerName,
         signatureData: parsed.data.signatureData,
         consentGiven: parsed.data.consentGiven ?? false,
-        signedAt: new Date(),
+        signedAt,
+        signerIp,
+        signerUserAgent,
       },
     },
   );
-  await addNote(
-    request.tenantId,
-    request.caseId,
-    `Signature received — "${request.title}" signed by ${parsed.data.signerName}.`,
-    "Portal",
-  );
+
+  // File the signed copy before answering: a client should never be told the
+  // retainer is signed while the office has no paper to show for it.
+  try {
+    const [caseItem, client, organization, sourceDoc] = await Promise.all([
+      CaseModel.findOne({ id: request.caseId, tenantId: request.tenantId }).lean(),
+      ClientModel.findOne({ id: request.clientId, tenantId: request.tenantId }).lean(),
+      OrganizationModel.findOne({ id: request.tenantId }).lean(),
+      request.documentId
+        ? DocumentModel.findOne({ id: request.documentId, tenantId: request.tenantId }).lean()
+        : null,
+    ]);
+    let sourceBytes: Uint8Array | null = null;
+    if (sourceDoc?.dataUrl?.includes(",")) {
+      sourceBytes = Buffer.from(sourceDoc.dataUrl.slice(sourceDoc.dataUrl.indexOf(",") + 1), "base64");
+    }
+    const signedAtLabel = `${new Intl.DateTimeFormat("en-CA", {
+      timeZone: FIRM_TZ,
+      dateStyle: "long",
+      timeStyle: "short",
+    }).format(signedAt)} (${FIRM_TZ})`;
+    const pdf = await buildSignedRetainerPdf({
+      firmName: organization?.name ?? "Docketline",
+      title: request.title,
+      agreementText: request.agreementText ?? null,
+      clientName: client?.fullName ?? "Client",
+      clientEmail: client?.email ?? null,
+      clientPhone: client?.phone ?? null,
+      caseNumber: caseItem?.caseNumber ?? 0,
+      ticketNumber: caseItem?.ticketNumber ?? null,
+      courtLocation: caseItem?.courtLocation ?? null,
+      statuteCode: caseItem?.statuteCode ?? null,
+      offenceDescription: caseItem?.offenceDescription ?? null,
+      totalFee: caseItem?.totalFee ?? null,
+      retainerAmount: caseItem?.retainerAmount ?? null,
+      signerName: parsed.data.signerName,
+      signatureDataUrl: parsed.data.signatureData,
+      consentGiven: parsed.data.consentGiven ?? false,
+      signedAt,
+      signedAtLabel,
+      requestId: request.id,
+      sentCount: request.sendCount ?? 0,
+      signerIp,
+      signerUserAgent,
+      sourceDocument:
+        sourceDoc && sourceBytes
+          ? { name: sourceDoc.name, type: sourceDoc.type ?? null, bytes: sourceBytes }
+          : null,
+    });
+    // A readable, dated name means the register shows the paper without opening it.
+    const fileName = `${request.title} — signed ${firmDay(signedAt)}.pdf`;
+    const filed = await DocumentModel.findOneAndUpdate(
+      { tenantId: request.tenantId, caseId: request.caseId, name: fileName },
+      {
+        $set: {
+          name: fileName,
+          type: "application/pdf",
+          size: pdf.byteLength,
+          dataUrl: `data:application/pdf;base64,${Buffer.from(pdf).toString("base64")}`,
+          category: "retainer",
+          uploadedBy: "Client e-signature",
+          uploadedAt: signedAt,
+        },
+        $setOnInsert: { id: randomUUID(), tenantId: request.tenantId, caseId: request.caseId },
+      },
+      { new: true, upsert: true, lean: true },
+    );
+    await SignatureRequestModel.updateOne(
+      { id: request.id },
+      { $set: { signedDocumentId: filed?.id ?? null } },
+    );
+    await addNote(
+      request.tenantId,
+      request.caseId,
+      `Signature received — "${request.title}" signed by ${parsed.data.signerName}. Signed copy filed on the case under Retainer.`,
+      "Portal",
+    );
+  } catch (error) {
+    logger.error({ err: error, requestId: request.id }, "could not file the signed retainer");
+    await addNote(
+      request.tenantId,
+      request.caseId,
+      `Signature received — "${request.title}" signed by ${parsed.data.signerName}. The signed PDF could not be generated; attach the signed copy manually.`,
+      "Portal",
+    );
+  }
   res.sendStatus(204);
 });
 

@@ -5,6 +5,7 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { DocumentCategory } from './documentCategory';
 
 export interface DocumentSummary {
   id: string;
@@ -15,4 +16,5 @@ export interface DocumentSummary {
   /** @minimum 0 */
   size: number;
   uploadedAt: Date;
+  category: DocumentCategory;
 }

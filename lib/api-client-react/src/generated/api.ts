@@ -35,6 +35,7 @@ import type {
   DocumentInput,
   DocumentList,
   DocumentSummary,
+  DocumentUpdate,
   HealthStatus,
   ImportInput,
   ImportPreview,
@@ -2440,6 +2441,64 @@ export function useGetDocument<TData = Awaited<ReturnType<typeof getDocument>>, 
 
 
 
+
+export const getUpdateDocumentUrl = (id: string,
+    documentId: string,) => {
+  return `/api/cases/${id}/documents/${documentId}`
+}
+
+/**
+ * @summary Re-file or rename a document
+ */
+export const updateDocument = async (id: string,
+    documentId: string,
+    documentUpdate: DocumentUpdate, options?: Parameters<typeof customFetch>[1]): Promise<DocumentSummary> => {
+
+  return customFetch<DocumentSummary>(getUpdateDocumentUrl(id,documentId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(documentUpdate)
+  }
+);}
+
+export const getUpdateDocumentMutationOptions = <TError extends unknown = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateDocument>>, TError,{id: string;documentId: string;data: BodyType<DocumentUpdate>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateDocument>>, TError,{id: string;documentId: string;data: BodyType<DocumentUpdate>}, TContext> => {
+
+const mutationKey = ['updateDocument'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateDocument>>, {id: string;documentId: string;data: BodyType<DocumentUpdate>}> = (props) => {
+          const {id,documentId,data} = props ?? {};
+
+          return  updateDocument(id,documentId,data,requestOptions)
+        }
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateDocumentMutationResult = NonNullable<Awaited<ReturnType<typeof updateDocument>>>
+    export type UpdateDocumentMutationBody = BodyType<DocumentUpdate>
+    export type UpdateDocumentMutationError = ErrorType<void>
+
+    /**
+ * @summary Re-file or rename a document
+ */
+export const useUpdateDocument = <TError extends unknown = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateDocument>>, TError,{id: string;documentId: string;data: BodyType<DocumentUpdate>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof updateDocument>>,
+        TError,
+        {id: string;documentId: string;data: BodyType<DocumentUpdate>},
+        TContext
+      > => {
+      return useMutation(getUpdateDocumentMutationOptions(options));
+    }
 
 export const getDeleteDocumentUrl = (id: string,
     documentId: string,) => {

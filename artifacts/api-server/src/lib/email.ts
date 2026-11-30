@@ -122,6 +122,10 @@ export function invoiceEmailHtml(payload: {
   dueDate: string;
   items: Array<{ description: string; quantity: number; amount: number }>;
   portalUrl?: string | null;
+  /** Letterhead identity — the firm's own name, not the software's. */
+  firmName?: string;
+  /** Absolute URL of the firm's seal, shown at the top of the invoice. */
+  logoUrl?: string | null;
 }): string {
   const escape = (v: string) => v.replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c] as string));
   const money = (v: number) => `$${v.toFixed(2)} CAD`;
@@ -135,32 +139,40 @@ export function invoiceEmailHtml(payload: {
     .join("");
   const portalBlock = payload.portalUrl
     ? `<div style="text-align:center;margin:24px 0;">
-        <a href="${escape(payload.portalUrl)}" style="background:#1f6feb;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;padding:12px 26px;border-radius:8px;display:inline-block;">View my case portal</a>
+        <a href="${escape(payload.portalUrl)}" style="background:#E0AF3B;color:#0B1628;text-decoration:none;font-size:14px;font-weight:700;padding:12px 26px;border-radius:6px;display:inline-block;">View my case portal</a>
       </div>`
+    : "";
+  // The seal is a square JPEG; a circular frame makes it a medallion on paper
+  // and in the inbox.
+  const logoBlock = payload.logoUrl
+    ? `<img src="${escape(payload.logoUrl)}" alt="${escape(payload.firmName ?? "Firm seal")}" width="80" height="80" style="display:block;width:80px;height:80px;border-radius:50%;margin:0 0 18px;" />`
     : "";
   return `<!doctype html>
 <html>
 <body style="margin:0;padding:0;background:#f1f3f6;">
-  <div style="max-width:560px;margin:0 auto;padding:32px 16px;font-family:Arial,Helvetica,sans-serif;color:#1d2733;">
-    <div style="background:#101826;color:#ffffff;padding:18px 22px;border-radius:10px 10px 0 0;">
-      <span style="font-size:15px;font-weight:700;letter-spacing:.04em;">Docketline</span>
-      <span style="font-size:11px;color:#9fb0c3;margin-left:10px;">Ontario traffic law</span>
+  <div style="max-width:560px;margin:0 auto;padding:32px 16px;font-family:Arial,Helvetica,sans-serif;color:#0B1628;">
+    <div style="background:#0B1628;color:#ffffff;padding:18px 22px;border-radius:10px 10px 0 0;border-bottom:3px solid #E0AF3B;">
+      <span style="font-family:Georgia,'Times New Roman',serif;font-size:18px;font-weight:700;letter-spacing:.01em;">${escape(payload.firmName ?? "Docketline")}</span>
+      <span style="font-size:10px;color:#E0AF3B;letter-spacing:.14em;text-transform:uppercase;margin-left:12px;">Ontario traffic law</span>
     </div>
     <div style="background:#ffffff;padding:26px 22px;border:1px solid #e2e7ee;border-top:none;border-radius:0 0 10px 10px;">
-      <p style="margin:0 0 6px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#8593a3;">Invoice ${escape(payload.invoiceNumber)}</p>
+      ${logoBlock}
+      <p style="margin:0 0 6px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#905D00;font-weight:700;">Invoice ${escape(payload.invoiceNumber)}</p>
       <p style="margin:0 0 18px;font-size:14px;line-height:1.55;">Hello ${escape(payload.clientName)},</p>
       <p style="margin:0 0 18px;font-size:14px;line-height:1.55;">Please find your invoice below. The amount due is <strong>${money(payload.total)}</strong>${payload.dueDate ? `, payable by ${escape(payload.dueDate)}` : ""}.</p>
       <table style="width:100%;border-collapse:collapse;margin:0 0 6px;">
         ${rows}
         <tr>
-          <td style="padding:12px 0 0;font-size:14px;font-weight:700;">Total due</td>
-          <td style="padding:12px 0 0;font-size:14px;font-weight:700;text-align:right;">${money(payload.total)}</td>
+          <td style="padding:14px 0 0;font-size:14px;font-weight:700;border-top:2px solid #E0AF3B;">Total due</td>
+          <td style="padding:14px 0 0;font-size:14px;font-weight:700;text-align:right;border-top:2px solid #E0AF3B;color:#0B1628;">${money(payload.total)}</td>
         </tr>
       </table>
-      <p style="margin:14px 0 0;font-size:11px;color:#8593a3;">Issued ${escape(payload.issueDate)} · Due ${escape(payload.dueDate)}</p>
+      <p style="margin:12px 0 0;font-size:11px;color:#5b6b7c;">Issued ${escape(payload.issueDate)} · Due ${escape(payload.dueDate)}</p>
+      <p style="margin:14px 0 0;font-size:12px;color:#5b6b7c;line-height:1.6;">Pay by Interac e-Transfer to <strong style="color:#0B1628;">bridgelegal2@gmail.com</strong> and quote <strong style="color:#0B1628;">${escape(payload.invoiceNumber)}</strong> in the message field.</p>
       ${portalBlock}
       <p style="margin:18px 0 0;font-size:12px;color:#5b6b7c;line-height:1.6;">Questions about this invoice? Simply reply to this email.</p>
     </div>
+    <p style="margin:16px 4px 0;font-size:11px;color:#8593a3;line-height:1.6;">${escape(payload.firmName ?? "Bridge Legal Services")} · Mukhtar Ahmad, Licensed Paralegal · 2428 Islington Ave, Suite 207, Etobicoke, ON M9W 3X8 · 416-876-4305</p>
   </div>
 </body>
 </html>`;

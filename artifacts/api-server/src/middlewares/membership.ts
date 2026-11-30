@@ -1,13 +1,11 @@
 import type { NextFunction, Request, Response } from "express";
-import { clerkClient } from "@clerk/express";
-import { MemberModel } from "@workspace/db";
+import { MemberModel, UserModel } from "@workspace/db";
 import { MODULE_KEYS, MODULES, moduleForPath, type ModuleKey } from "../lib/modules";
 
 type AuthLike = { auth?: unknown };
 type SessionUser = { userId?: string | null; sessionClaims?: { userId?: string | null } | null };
 
-// @clerk/express v2 exposes req.auth as a function; the demo fallback sets a
-// plain object. Handle both, exactly like the auth guard in app.ts.
+// app.ts puts { userId } on req.auth once the session cookie checks out.
 function currentUserId(req: Request): string | null {
   const auth = (req as AuthLike).auth;
   const obj = (typeof auth === "function" ? (auth as () => SessionUser | null)() : auth) as SessionUser | null | undefined;
@@ -35,7 +33,7 @@ function canOpen(member: MemberRecord, key: ModuleKey): boolean {
 }
 
 /**
- * Resolves the signed-in Clerk user to a team member of the current workspace.
+ * Resolves the signed-in account to a team member of the current workspace.
  *
  * The first person to reach a workspace claims it as owner, which is what makes
  * an existing single-account install keep working. After that a signed-in
@@ -52,6 +50,22 @@ export async function membership(req: Request, res: Response, next: NextFunction
     }
 
     let member = await MemberModel.findOne({ tenantId, clerkUserId: userId }).lean<MemberRecord>();
+    const account = userId === "local-demo"
+      ? null
+      : await UserModel.findOne({ id: userId }).select("name email createdByTenant").lean<{ name: string; email: string; createdByTenant?: string | null }>();
+
+    // A member row written before built-in accounts points at an old Clerk id.
+    // Same email, and that old id is nobody's account here: it is this person.
+    // Only for a self-registered login or one this workspace created, so the
+    // owner of another workspace cannot mint a login that claims this one.
+    const mayAdopt = !!account && (!account.createdByTenant || account.createdByTenant === tenantId);
+    if (!member && account?.email && mayAdopt) {
+      const legacy = await MemberModel.findOne({ tenantId, email: account.email, clerkUserId: { $ne: userId } }).lean<MemberRecord & { clerkUserId: string }>();
+      if (legacy && !(await UserModel.exists({ id: legacy.clerkUserId }))) {
+        await MemberModel.updateOne({ id: legacy.id }, { $set: { clerkUserId: userId } });
+        member = { ...legacy };
+      }
+    }
 
     if (!member) {
       // A demo deployment created its owner with the synthetic id "local-demo".
@@ -68,16 +82,8 @@ export async function membership(req: Request, res: Response, next: NextFunction
 
       await MemberModel.deleteMany({ tenantId, clerkUserId: "local-demo" });
 
-      let name = "Workspace owner";
-      let email: string | null = null;
-      try {
-        const profile = await clerkClient.users.getUser(userId);
-        const fullName = [profile.firstName, profile.lastName].filter(Boolean).join(" ").trim();
-        name = fullName || profile.username || profile.emailAddresses?.[0]?.emailAddress || name;
-        email = profile.emailAddresses?.[0]?.emailAddress ?? null;
-      } catch {
-        // Demo mode (or Clerk unreachable): the workspace still needs an owner.
-      }
+      const name = account?.name || (userId === "local-demo" ? "Avery McLean" : "Workspace owner");
+      const email: string | null = account?.email ?? null;
 
       const created = await MemberModel.create({
         tenantId,

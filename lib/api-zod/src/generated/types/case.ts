@@ -5,6 +5,7 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { DocumentCategory } from './documentCategory';
 
 export interface Case {
   id: string;
@@ -111,4 +112,5 @@ export interface Case {
   assignedTo?: string | null;
   createdAt: Date;
   updatedAt: Date;
+  documentCategories?: DocumentCategory[];
 }

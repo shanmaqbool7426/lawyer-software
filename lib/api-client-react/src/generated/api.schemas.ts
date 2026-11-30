@@ -164,6 +164,8 @@ export interface Case {
   assignedTo?: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Distinct document categories on file. Filled on the case list. */
+  documentCategories?: DocumentCategory[];
 }
 
 export interface CaseInput {
@@ -347,6 +349,15 @@ export interface CourtDateInput {
   notes?: string;
 }
 
+/** Which paper in the case file this is. Drives the case-file checklist. */
+export type DocumentCategory = "ticket" | "licence" | "photo_id" | "filing" | "court_notice" | "disclosure_request" | "disclosure" | "suspension" | "vehicle" | "abstract" | "retainer" | "evidence" | "correspondence" | "outcome" | "other";
+
+export interface DocumentUpdate {
+  /** @minLength 1 @maxLength 200 */
+  name?: string;
+  category?: DocumentCategory;
+}
+
 export interface DocumentSummary {
   id: string;
   caseId: string;
@@ -356,6 +367,7 @@ export interface DocumentSummary {
   /** @minimum 0 */
   size: number;
   uploadedAt: string;
+  category: DocumentCategory;
 }
 
 export interface DocumentInput {
@@ -369,6 +381,7 @@ export interface DocumentInput {
      * @maxLength 8000000
      */
   dataUrl: string;
+  category?: DocumentCategory;
 }
 
 export type DocumentContent = DocumentSummary & {

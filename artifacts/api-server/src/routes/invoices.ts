@@ -561,6 +561,12 @@ router.post("/invoices/:id/send", async (req, res): Promise<void> => {
   const host = req.get("host") ?? "localhost";
   const proto = (req.get("x-forwarded-proto") ?? req.protocol ?? "http").split(",")[0].trim();
   const portalUrl = `${proto}://${host}/portal/${token}`;
+  // The invoice goes out under the firm's letterhead, not the software's name.
+  // The seal is served from the app's own public folder.
+  const firmName = "Bridge Legal Services";
+  const appBase = (process.env.APP_BASE_URL || `${proto}://${host}`).replace(/\/+$/, "");
+  // The circular PNG: email clients drop border-radius, so the seal itself is round.
+  const logoUrl = `${appBase}/bridge-legal-seal.png`;
 
   const to = body.data.email?.trim() || client.email || null;
   let emailed = false;
@@ -574,8 +580,8 @@ router.post("/invoices/:id/send", async (req, res): Promise<void> => {
     const number = `INV-${String(invoice.invoiceNumber).padStart(4, "0")}`;
     const result = await sendEmail({
       to,
-      subject: `${number} from Docketline — ${invoice.total.toFixed(2)} CAD due ${invoice.dueDate}`,
-      text: `Hello ${client.fullName},\n\nInvoice ${number} for $${invoice.total.toFixed(2)} CAD is ready. Due date: ${invoice.dueDate}.\n\nView your file and documents here:\n${portalUrl}\n\nThis link is personal to you — please don't forward it.`,
+      subject: `${number} from ${firmName} — ${invoice.total.toFixed(2)} CAD due ${invoice.dueDate}`,
+      text: `Hello ${client.fullName},\n\nInvoice ${number} for $${invoice.total.toFixed(2)} CAD from ${firmName} is ready. Due date: ${invoice.dueDate}.\n\nView your file and documents here:\n${portalUrl}\n\nThis link is personal to you — please don't forward it.`,
       html: invoiceEmailHtml({
         clientName: client.fullName,
         invoiceNumber: number,
@@ -588,6 +594,8 @@ router.post("/invoices/:id/send", async (req, res): Promise<void> => {
           amount: Number(item.amount),
         })),
         portalUrl,
+        firmName,
+        logoUrl,
       }),
     });
     emailed = result.ok;
