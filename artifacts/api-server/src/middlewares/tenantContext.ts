@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
-import { OrganizationModel } from "@workspace/db";
+import { MemberModel, OrganizationModel } from "@workspace/db";
 import { getDefaultOrganization } from "../lib/tenancy";
 
 type AuthLike = {
@@ -18,14 +18,23 @@ function resolveSessionClaims(req: Request): Record<string, unknown> {
   return obj?.sessionClaims ?? {};
 }
 
+function currentUserId(req: Request): string | null {
+  const auth = (req as AuthLike).auth;
+  const obj =
+    typeof auth === "function"
+      ? (auth as () => { userId?: string | null } | null)()
+      : (auth as { userId?: string | null } | null | undefined);
+  return obj?.userId ?? null;
+}
+
 /**
  * Resolves the workspace (tenant) for the current request into
  * res.locals.tenantId:
- * - the Clerk organization claim when the session carries one
- *   (v1 claims use `o.id`, v2 claims use `orgId`)
- * - the `x-workspace-id` header for multi-workspace testing and the
- *   workspace switcher in demo mode
- * - the default workspace otherwise
+ * - the workspace named by the Clerk organization claim or the
+ *   `x-workspace-id` header, but only for an account that belongs to it
+ * - otherwise the workspace this account is a member of, which is how each
+ *   firm that signed itself up lands in its own data
+ * - the default workspace for a request with no membership yet
  */
 export async function tenantContext(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
@@ -35,13 +44,27 @@ export async function tenantContext(req: Request, res: Response, next: NextFunct
       (claims as { o?: { id?: string | null } | null }).o?.id ??
       null;
 
+    const userId = currentUserId(req);
     const candidate = claimOrgId || req.header("x-workspace-id")?.trim() || null;
     if (candidate) {
       const org = await OrganizationModel.findOne({
         $or: [{ id: candidate }, { externalId: candidate }],
       }).lean<{ id: string }>();
-      if (org) {
+      // Naming someone else's workspace must not open it: membership decides.
+      const belongs = !userId || userId === "local-demo" || !!(await MemberModel.exists({ tenantId: org?.id, clerkUserId: userId }));
+      if (org && belongs) {
         res.locals.tenantId = org.id;
+        next();
+        return;
+      }
+    }
+
+    if (userId && userId !== "local-demo") {
+      const own = await MemberModel.findOne({ clerkUserId: userId })
+        .sort({ createdAt: 1 })
+        .lean<{ tenantId: string }>();
+      if (own?.tenantId) {
+        res.locals.tenantId = own.tenantId;
         next();
         return;
       }

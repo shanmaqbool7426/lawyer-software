@@ -86,7 +86,7 @@ export function SignInPage() {
       <div className="auth-foot">
         <Link href="/forgot-password" data-testid="link-to-forgot">Forgot your password?</Link>
         {status?.signupOpen
-          ? <> First time here? <Link href="/sign-up" data-testid="link-to-signup">Create the owner account</Link></>
+          ? <> New here? <Link href="/sign-up" data-testid="link-to-signup">Create a workspace</Link></>
           : <> Need an account? Ask the workspace owner — they add people from the Team page.</>}
       </div>
     </AuthLayout>
@@ -96,7 +96,7 @@ export function SignInPage() {
 export function SignUpPage() {
   const { status, refresh } = useAuthState();
   const [, setLocation] = useLocation();
-  const [form, setForm] = useState({ name: '', email: '', password: '', confirm: '' });
+  const [form, setForm] = useState({ name: '', firm: '', email: '', password: '', confirm: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const set = (key: keyof typeof form) => (value: string) => setForm((f) => ({ ...f, [key]: value }));
@@ -110,7 +110,7 @@ export function SignUpPage() {
     setBusy(true);
     setError('');
     try {
-      await authPost('signup', { name: form.name, email: form.email, password: form.password });
+      await authPost('signup', { name: form.name, firm: form.firm, email: form.email, password: form.password });
       await refresh();
       setLocation('/');
     } catch (err) {
@@ -133,13 +133,17 @@ export function SignUpPage() {
 
   return (
     <AuthLayout quote="One practice. One source of truth.">
-      <div className="eyebrow">First-time setup</div>
-      <h1 className="page-title" style={{ fontSize: 26 }}>Create the owner account</h1>
-      <p className="page-copy" style={{ marginTop: 6 }}>You will be the workspace owner. You can add your staff afterwards from the Team page.</p>
+      <div className="eyebrow">New workspace</div>
+      <h1 className="page-title" style={{ fontSize: 26 }}>Create your workspace</h1>
+      <p className="page-copy" style={{ marginTop: 6 }}>You will be the owner of this workspace, and it starts empty. You can add your staff afterwards from the Team page.</p>
       <form className="auth-form" onSubmit={submit} noValidate>
         <div className="form-field">
           <label className="form-label" htmlFor="input-signup-name">Your name</label>
           <input id="input-signup-name" className="field" data-testid="input-signup-name" autoComplete="name" autoFocus value={form.name} onChange={(e) => set('name')(e.target.value)} />
+        </div>
+        <div className="form-field">
+          <label className="form-label" htmlFor="input-signup-firm">Firm name</label>
+          <input id="input-signup-firm" className="field" data-testid="input-signup-firm" autoComplete="organization" placeholder="Stephenson Traffic Law" value={form.firm} onChange={(e) => set('firm')(e.target.value)} />
         </div>
         <div className="form-field">
           <label className="form-label" htmlFor="input-signup-email">Email</label>

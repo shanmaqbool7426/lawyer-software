@@ -1,6 +1,6 @@
 import { Router, type IRouter, type Request } from "express";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { MemberModel, UserModel } from "@workspace/db";
+import { MemberModel, OrganizationModel, UserModel } from "@workspace/db";
 import {
   MIN_PASSWORD,
   SESSION_COOKIE,
@@ -17,6 +17,7 @@ import {
 } from "../lib/auth";
 import { isEmailConfigured, passwordResetEmailHtml, sendEmail } from "../lib/email";
 import { baseUrlFromRequest } from "../lib/googleCalendar";
+import { MODULE_KEYS } from "../lib/modules";
 import { logger } from "../lib/logger";
 
 // Mounted before the session guard: these are how a session starts and ends.
@@ -38,24 +39,10 @@ export async function sessionUser(req: Request): Promise<UserRow | null> {
 }
 
 /**
- * Who may create an account from the sign-up page: only the very first one.
- * The first account owns the workspace, whatever address it uses, which is what
- * keeps a fresh install and a workspace that predates these accounts usable.
- * From then on sign-up is closed and the owner adds people from the Team page,
- * so a stranger who finds the site later cannot let themselves in.
- */
-async function signupRule(): Promise<{ open: boolean }> {
-  return { open: !(await UserModel.exists({})) };
-}
-
-/**
- * Give the first account the workspace. A row that already carries this address
- * belongs to this person (the workspace is older than these logins), so take it
- * over; otherwise hand the oldest owner row to this login. Either way the
- * membership middleware resolves the new account as the owner.
- *
- * Not scoped by tenant: the app serves one workspace, and sign-up runs before
- * the tenant context is resolved.
+ * Sign-up is how a firm arrives: every account creates its own workspace and
+ * owns it. Only the very first account on a database is different — it takes
+ * over the workspace this deployment already holds, so an existing
+ * single-practice install keeps its cases instead of starting empty.
  */
 async function claimWorkspace(user: { id: string; email: string }): Promise<void> {
   const matching = await MemberModel.findOne({ role: "owner", email: user.email })
@@ -71,6 +58,32 @@ async function claimWorkspace(user: { id: string; email: string }): Promise<void
     .select("id")
     .lean<{ id: string }>();
   if (oldest) await MemberModel.updateOne({ id: oldest.id }, { $set: { clerkUserId: user.id, email: user.email } });
+}
+
+/**
+ * Opens a workspace for a firm that signs itself up, with this account as its
+ * owner. Everything downstream is already scoped by tenantId, so the new
+ * workspace starts with no cases, clients or invoices and cannot see anyone
+ * else's.
+ */
+async function createWorkspace(input: {
+  firm: string;
+  personName: string;
+  userId: string;
+  email: string;
+}): Promise<{ id: string; name: string }> {
+  const org = await OrganizationModel.create({ id: randomUUID(), name: input.firm, isDefault: false });
+  await MemberModel.create({
+    tenantId: org.id,
+    clerkUserId: input.userId,
+    name: input.personName,
+    email: input.email,
+    role: "owner",
+    permissions: MODULE_KEYS,
+    status: "active",
+    lastSeenAt: new Date(),
+  });
+  return { id: org.id, name: org.name };
 }
 
 // ─── Password reset ─────────────────────────────────────────────────────────
@@ -113,8 +126,8 @@ authRouter.get("/auth/status", async (req, res): Promise<void> => {
     res.json({ demo: true, signedIn: true, user: { id: "local-demo", name: "Avery McLean", email: null }, signupOpen: false, emailReady: false });
     return;
   }
-  const [user, rule] = await Promise.all([sessionUser(req), signupRule()]);
-  res.json({ demo: false, signedIn: !!user, user: user ? publicUser(user) : null, signupOpen: rule.open, emailReady: isEmailConfigured() || devLinksAllowed() });
+  const user = await sessionUser(req);
+  res.json({ demo: false, signedIn: !!user, user: user ? publicUser(user) : null, signupOpen: true, emailReady: isEmailConfigured() || devLinksAllowed() });
 });
 
 authRouter.post("/auth/signup", async (req, res): Promise<void> => {
@@ -122,19 +135,18 @@ authRouter.post("/auth/signup", async (req, res): Promise<void> => {
     res.status(400).json({ error: "This is a demo deployment; there is nothing to sign up for." });
     return;
   }
-  const body = (req.body ?? {}) as { name?: unknown; email?: unknown; password?: unknown };
+  const body = (req.body ?? {}) as { name?: unknown; firm?: unknown; email?: unknown; password?: unknown };
   const name = typeof body.name === "string" ? body.name.trim() : "";
+  const firmInput = typeof body.firm === "string" ? body.firm.trim() : "";
   const email = normaliseEmail(body.email);
   const password = typeof body.password === "string" ? body.password : "";
   if (!name) { res.status(400).json({ error: "Enter your name." }); return; }
   if (!isEmail(email)) { res.status(400).json({ error: "Enter a valid email address." }); return; }
   if (password.length < MIN_PASSWORD) { res.status(400).json({ error: `Use at least ${MIN_PASSWORD} characters for the password.` }); return; }
 
-  const rule = await signupRule();
-  if (!rule.open) {
-    res.status(403).json({ error: "Accounts are created by the workspace owner. Ask them to add you from the Team page — they will give you a password.", code: "signup_closed" });
-    return;
-  }
+  // Does this deployment already hold a workspace? Asked before the insert so
+  // the first account takes it over and everyone after gets a fresh one.
+  const firstAccount = !(await UserModel.exists({}));
 
   let user: UserRow;
   try {
@@ -147,11 +159,22 @@ authRouter.post("/auth/signup", async (req, res): Promise<void> => {
     }
     throw err;
   }
-  // The first account owns the workspace; give it an owner row to act through.
-  await claimWorkspace(user);
 
+  if (firstAccount) {
+    await claimWorkspace(user);
+    setSessionCookie(req, res, user.id, user.tokenVersion);
+    res.status(201).json({ user: publicUser(user) });
+    return;
+  }
+
+  const workspace = await createWorkspace({
+    firm: firmInput || `${name.split(/\s+/)[0]}'s practice`,
+    personName: name,
+    userId: user.id,
+    email,
+  });
   setSessionCookie(req, res, user.id, user.tokenVersion);
-  res.status(201).json({ user: publicUser(user) });
+  res.status(201).json({ user: publicUser(user), workspace });
 });
 
 authRouter.post("/auth/login", async (req, res): Promise<void> => {

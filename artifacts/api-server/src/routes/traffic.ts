@@ -120,7 +120,7 @@ import {
   getNotificationFeed,
   toCase,
 } from "../lib/traffic";
-import { getDefaultOrganization, randomToken } from "../lib/tenancy";
+import { randomToken } from "../lib/tenancy";
 import { firmDay, FIRM_TZ, utcDayStart } from "../lib/firmTime";
 import { DOCUMENT_CATEGORY_LABELS, documentCategoryOf, guessDocumentCategory } from "../lib/documents";
 import { isEmailConfigured, portalLinkEmailHtml, sendEmail, signatureRequestEmailHtml } from "../lib/email";
@@ -1423,12 +1423,14 @@ function plainWorkspace(org: {
 }
 
 router.get("/workspaces", async (_req, res): Promise<void> => {
-  const orgs = await OrganizationModel.find().sort({ createdAt: 1 }).lean();
-  const fallback = await getDefaultOrganization();
+  // Only the workspace this account is in. With several firms on one
+  // deployment, listing them all would name every other firm.
+  const tenantId = tenantOf(res);
+  const org = await OrganizationModel.findOne({ id: tenantId }).lean();
   res.json(
     ListWorkspacesResponse.parse({
-      data: orgs.map(plainWorkspace),
-      defaultWorkspaceId: fallback?.id ?? null,
+      data: org ? [plainWorkspace(org)] : [],
+      defaultWorkspaceId: tenantId,
     }),
   );
 });
