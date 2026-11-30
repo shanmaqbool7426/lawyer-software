@@ -84,9 +84,10 @@ export function SignInPage() {
         </button>
       </form>
       <div className="auth-foot">
+        <Link href="/forgot-password" data-testid="link-to-forgot">Forgot your password?</Link>
         {status?.signupOpen
-          ? <>First time here? <Link href="/sign-up" data-testid="link-to-signup">Create the owner account</Link></>
-          : <>Forgot your password or need an account? Ask the workspace owner — they can set one for you from the Team page.</>}
+          ? <> First time here? <Link href="/sign-up" data-testid="link-to-signup">Create the owner account</Link></>
+          : <> Need an account? Ask the workspace owner — they add people from the Team page.</>}
       </div>
     </AuthLayout>
   );
@@ -152,6 +153,126 @@ export function SignUpPage() {
         </button>
       </form>
       <div className="auth-foot">Already have an account? <Link href="/sign-in" data-testid="link-to-signin">Sign in</Link></div>
+    </AuthLayout>
+  );
+}
+
+/** Ask for a reset link. The API answers the same way for unknown addresses. */
+export function ForgotPasswordPage() {
+  const { status } = useAuthState();
+  const [email, setEmail] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [done, setDone] = useState<{ message: string; resetUrl?: string } | null>(null);
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!email.trim()) { setError('Enter the email you sign in with.'); return; }
+    setBusy(true);
+    setError('');
+    try {
+      setDone(await authPost<{ message: string; resetUrl?: string }>('forgot', { email }));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <AuthLayout quote="Locked out is not the same as left out.">
+      <div className="eyebrow">Password</div>
+      <h1 className="page-title" style={{ fontSize: 26 }}>Reset your password</h1>
+      {done ? (
+        <>
+          <p className="page-copy" style={{ marginTop: 6 }} data-testid="text-forgot-sent">{done.message} Check the spam folder too.</p>
+          {done.resetUrl && (
+            <p className="page-copy" style={{ marginTop: 6 }}>
+              No mail provider is configured on this deployment, so open the link directly:{' '}
+              <a href={done.resetUrl} data-testid="link-dev-reset">choose a new password</a>.
+            </p>
+          )}
+          <Link href="/sign-in" className="button button-primary auth-submit" data-testid="link-back-to-signin">Back to sign in</Link>
+        </>
+      ) : (
+        <>
+          <p className="page-copy" style={{ marginTop: 6 }}>Enter the email this account signs in with. We send a one-time link that expires in an hour.</p>
+          <form className="auth-form" onSubmit={submit} noValidate>
+            <div className="form-field">
+              <label className="form-label" htmlFor="input-forgot-email">Email</label>
+              <input id="input-forgot-email" className="field" data-testid="input-forgot-email" type="email" autoComplete="email" autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
+            </div>
+            {status && !status.emailReady && (
+              <div className="auth-error" role="alert" data-testid="text-email-not-configured">Email sending is not set up on this deployment, so the link cannot go out. Ask the owner to reset your password from the Team page.</div>
+            )}
+            {error && <div className="auth-error" role="alert" data-testid="text-forgot-error">{error}</div>}
+            <button className="button button-primary auth-submit" data-testid="button-forgot" disabled={busy} type="submit">
+              {busy ? <Loader2 className="animate-spin" size={15} /> : <KeyRound size={15} />} Send reset link
+            </button>
+          </form>
+          <div className="auth-foot"><Link href="/sign-in" data-testid="link-forgot-to-signin">Back to sign in</Link></div>
+        </>
+      )}
+    </AuthLayout>
+  );
+}
+
+/** Spend a one-time reset token from the email link. */
+export function ResetPasswordPage() {
+  const { refresh } = useAuthState();
+  const [, setLocation] = useLocation();
+  const token = new URLSearchParams(window.location.search).get('token') ?? '';
+  const [form, setForm] = useState({ password: '', confirm: '' });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const set = (key: keyof typeof form) => (value: string) => setForm((f) => ({ ...f, [key]: value }));
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (form.password.length < MIN_PASSWORD) { setError(`Use at least ${MIN_PASSWORD} characters for the password.`); return; }
+    if (form.password !== form.confirm) { setError('The two passwords do not match.'); return; }
+    setBusy(true);
+    setError('');
+    try {
+      await authPost('reset', { token, password: form.password });
+      await refresh();
+      setLocation('/');
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!token) {
+    return (
+      <AuthLayout quote="Links expire. Requests do not.">
+        <div className="eyebrow">Password</div>
+        <h1 className="page-title" style={{ fontSize: 26 }}>This link is incomplete</h1>
+        <p className="page-copy" style={{ marginTop: 6 }}>Open the newest link from your email, or ask for a fresh one.</p>
+        <Link href="/forgot-password" className="button button-primary auth-submit" data-testid="link-request-new">Request a new link</Link>
+      </AuthLayout>
+    );
+  }
+
+  return (
+    <AuthLayout quote="A new password, and every other device signed out.">
+      <div className="eyebrow">Password</div>
+      <h1 className="page-title" style={{ fontSize: 26 }}>Choose a new password</h1>
+      <p className="page-copy" style={{ marginTop: 6 }}>This signs you in here and signs out every other device.</p>
+      <form className="auth-form" onSubmit={submit} noValidate>
+        <PasswordField label={`New password (at least ${MIN_PASSWORD} characters)`} value={form.password} onChange={set('password')} autoComplete="new-password" testId="input-reset-password" />
+        <PasswordField label="Type the password again" value={form.confirm} onChange={set('confirm')} autoComplete="new-password" testId="input-reset-confirm" />
+        {error && (
+          <div className="auth-error" role="alert" data-testid="text-reset-error">
+            {error}{' '}
+            {error.includes('expired') && <Link href="/forgot-password" data-testid="link-request-new">Request a new link</Link>}
+          </div>
+        )}
+        <button className="button button-primary auth-submit" data-testid="button-reset" disabled={busy} type="submit">
+          {busy ? <Loader2 className="animate-spin" size={15} /> : <KeyRound size={15} />} Save and sign in
+        </button>
+      </form>
     </AuthLayout>
   );
 }

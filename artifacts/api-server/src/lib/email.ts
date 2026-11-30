@@ -205,6 +205,37 @@ export function portalLinkEmailHtml(clientName: string, url: string): string {
 </html>`;
 }
 
+/** Brand the "here is how to get back into your account" email. */
+export function passwordResetEmailHtml(payload: {
+  name: string;
+  url: string;
+  expiresMinutes: number;
+}): string {
+  const escape = (v: string) => v.replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c] as string));
+  const safeUrl = payload.url.replace(/"/g, "%22");
+  return `<!doctype html>
+<html>
+<body style="margin:0;padding:0;background:#f1f3f6;">
+  <div style="max-width:560px;margin:0 auto;padding:32px 16px;font-family:Arial,Helvetica,sans-serif;color:#1d2733;">
+    <div style="background:#101826;color:#ffffff;padding:18px 22px;border-radius:10px 10px 0 0;">
+      <span style="font-size:15px;font-weight:700;letter-spacing:.04em;">Docketline</span>
+      <span style="font-size:11px;color:#9fb0c3;margin-left:10px;">Traffic ticket case management</span>
+    </div>
+    <div style="background:#ffffff;padding:26px 22px;border:1px solid #e2e7ee;border-top:none;border-radius:0 0 10px 10px;">
+      <p style="margin:0 0 14px;font-size:14px;line-height:1.55;">Hello ${escape(payload.name)},</p>
+      <p style="margin:0 0 18px;font-size:14px;line-height:1.55;">Someone asked to reset the password for this Docketline account. If it was you, choose a new password with the button below. The link works once and expires in ${payload.expiresMinutes} minutes.</p>
+      <div style="text-align:center;margin:24px 0;">
+        <a href="${safeUrl}" style="background:#1f6feb;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;padding:12px 26px;border-radius:8px;display:inline-block;">Choose a new password</a>
+      </div>
+      <p style="margin:0 0 6px;font-size:12px;color:#5b6b7c;line-height:1.6;">If the button doesn't work, paste this link into your browser:<br><a href="${safeUrl}" style="color:#1f6feb;word-break:break-all;">${safeUrl}</a></p>
+      <p style="margin:18px 0 0;font-size:12px;color:#5b6b7c;line-height:1.6;">If you did not ask for this, you can ignore this email — your password stays as it is. Choosing a new password signs out every other device.</p>
+    </div>
+    <p style="margin:16px 4px 0;font-size:11px;color:#8593a3;line-height:1.6;">You are receiving this because a password reset was requested for your address.</p>
+  </div>
+</body>
+</html>`;
+}
+
 /** Brand the "a retainer is waiting for your signature" email. */
 export function signatureRequestEmailHtml(payload: {
   clientName: string;

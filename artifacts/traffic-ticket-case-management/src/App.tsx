@@ -15,7 +15,7 @@ import { AppointmentsPage, UpcomingAppointmentsPanel, CaseAppointmentsPanel } fr
 import { ConflictCheckerPage, InlineClientConflictWarning, InlineCaseConflictWarning, InlineIncidentWarning } from '@/pages/conflict-checker';
 import { TeamPage } from '@/pages/team';
 import { AuthProvider, useAuthState } from '@/lib/auth';
-import { AccountPage, SignInPage, SignUpPage } from '@/pages/auth';
+import { AccountPage, ForgotPasswordPage, ResetPasswordPage, SignInPage, SignUpPage } from '@/pages/auth';
 import { CaseDocuments } from '@/components/CaseDocuments';
 import { formatBytes, prepareChecked, type PreparedFile } from '@/lib/upload';
 import { CATEGORY_LABEL, missingCategories } from '@/lib/caseFile';
@@ -3030,6 +3030,8 @@ function Router() {
     <Route path="/login" component={() => <Redirect to="/sign-in" />} />
     <Route path="/sign-in/*?" component={signedIn ? () => <Redirect to="/" /> : SignInPage} />
     <Route path="/sign-up/*?" component={signedIn ? () => <Redirect to="/" /> : SignUpPage} />
+    <Route path="/forgot-password/*?" component={signedIn ? () => <Redirect to="/" /> : ForgotPasswordPage} />
+    <Route path="/reset-password/*?" component={ResetPasswordPage} />
     {/* Public token-authenticated pages — no sign-in needed */}
     <Route path="/portal/:token" component={PortalPage} />
     <Route path="/sign/:token" component={SignPage} />

@@ -339,6 +339,11 @@ const userSchema = new Schema(
     // The workspace whose owner created this login from the Team page; null for
     // the self-registered first account. Only that workspace may reset it.
     createdByTenant: { type: String, default: null },
+    // Single-use password reset. Only the SHA-256 of the token is stored, so
+    // reading the database cannot be replayed as a working link.
+    resetTokenHash: { type: String, default: null },
+    resetTokenExpiresAt: { type: Date, default: null },
+    resetRequestedAt: { type: Date, default: null },
     lastLoginAt: { type: Date, default: null },
     createdAt: { type: Date, default: () => new Date() },
   },

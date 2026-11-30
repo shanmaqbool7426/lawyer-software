@@ -10,6 +10,8 @@ export type AuthStatus = {
   user: AuthUser | null;
   /** True only until the first account exists (see the API's signup rule). */
   signupOpen: boolean;
+  /** False when this deployment has no mail provider, so reset links cannot go out. */
+  emailReady: boolean;
 };
 
 type AuthContextValue = {
