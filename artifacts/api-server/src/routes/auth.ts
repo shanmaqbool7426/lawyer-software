@@ -38,28 +38,39 @@ export async function sessionUser(req: Request): Promise<UserRow | null> {
 }
 
 /**
- * Who may create an account from the sign-up page. Only the very first one:
- * a fresh install, or the owner of a workspace that predates these accounts
- * (matched by the owner's email). Everyone after that is added by the owner
- * from the Team page, so a stranger who finds the site cannot let themselves in.
- *
- * A workspace whose owner member row points at an address nobody can receive
- * mail on would otherwise be impossible to claim. OWNER_EMAIL (comma-separated)
- * names the address that may claim it instead; unset, nothing changes.
+ * Who may create an account from the sign-up page: only the very first one.
+ * The first account owns the workspace, whatever address it uses, which is what
+ * keeps a fresh install and a workspace that predates these accounts usable.
+ * From then on sign-up is closed and the owner adds people from the Team page,
+ * so a stranger who finds the site later cannot let themselves in.
  */
-function ownerEmailsFromEnv(): string[] {
-  return String(process.env.OWNER_EMAIL ?? "")
-    .split(/[\s,;]+/)
-    .map((value) => normaliseEmail(value))
-    .filter(isEmail);
+async function signupRule(): Promise<{ open: boolean }> {
+  return { open: !(await UserModel.exists({})) };
 }
 
-async function signupRule(): Promise<{ open: boolean; ownerEmails: string[]; claimable: string[] }> {
-  if (await UserModel.exists({})) return { open: false, ownerEmails: [], claimable: [] };
-  const owners = await MemberModel.find({ role: "owner", clerkUserId: { $ne: "local-demo" } }).select("email").lean<{ email?: string | null }[]>();
-  const memberEmails = owners.map((o) => normaliseEmail(o.email)).filter(Boolean);
-  const claimable = ownerEmailsFromEnv().filter((email) => !memberEmails.includes(email));
-  return { open: true, ownerEmails: [...memberEmails, ...claimable], claimable };
+/**
+ * Give the first account the workspace. A row that already carries this address
+ * belongs to this person (the workspace is older than these logins), so take it
+ * over; otherwise hand the oldest owner row to this login. Either way the
+ * membership middleware resolves the new account as the owner.
+ *
+ * Not scoped by tenant: the app serves one workspace, and sign-up runs before
+ * the tenant context is resolved.
+ */
+async function claimWorkspace(user: { id: string; email: string }): Promise<void> {
+  const matching = await MemberModel.findOne({ role: "owner", email: user.email })
+    .select("id clerkUserId")
+    .lean<{ id: string; clerkUserId: string }>();
+  if (matching) {
+    const taken = await UserModel.exists({ id: matching.clerkUserId });
+    if (!taken) await MemberModel.updateOne({ id: matching.id }, { $set: { clerkUserId: user.id } });
+    return;
+  }
+  const oldest = await MemberModel.findOne({ role: "owner", clerkUserId: { $ne: "local-demo" } })
+    .sort({ createdAt: 1 })
+    .select("id")
+    .lean<{ id: string }>();
+  if (oldest) await MemberModel.updateOne({ id: oldest.id }, { $set: { clerkUserId: user.id, email: user.email } });
 }
 
 // ─── Password reset ─────────────────────────────────────────────────────────
@@ -97,11 +108,6 @@ const hashResetToken = (token: string) => createHash("sha256").update(token).dig
  */
 const devLinksAllowed = () => process.env.NODE_ENV !== "production";
 
-const maskEmail = (email: string) => {
-  const [name, domain] = email.split("@");
-  return `${name.slice(0, 1)}${"•".repeat(Math.max(1, name.length - 1))}@${domain}`;
-};
-
 authRouter.get("/auth/status", async (req, res): Promise<void> => {
   if (isDemoMode()) {
     res.json({ demo: true, signedIn: true, user: { id: "local-demo", name: "Avery McLean", email: null }, signupOpen: false, emailReady: false });
@@ -129,13 +135,6 @@ authRouter.post("/auth/signup", async (req, res): Promise<void> => {
     res.status(403).json({ error: "Accounts are created by the workspace owner. Ask them to add you from the Team page — they will give you a password.", code: "signup_closed" });
     return;
   }
-  if (rule.ownerEmails.length && !rule.ownerEmails.includes(email)) {
-    res.status(403).json({
-      error: `This workspace already has an owner. Create the first account with the owner's email (${rule.ownerEmails.map(maskEmail).join(" or ")}) — or use "Forgot password" to get a reset link for that address.`,
-      code: "owner_email_required",
-    });
-    return;
-  }
 
   let user: UserRow;
   try {
@@ -148,16 +147,8 @@ authRouter.post("/auth/signup", async (req, res): Promise<void> => {
     }
     throw err;
   }
-  // An owner address supplied through OWNER_EMAIL has no member row of its own
-  // yet. Hand it the oldest owner row, so membership() resolves this login as
-  // the workspace owner on the very first request.
-  if (rule.claimable.includes(email)) {
-    const oldest = await MemberModel.findOne({ role: "owner", clerkUserId: { $ne: "local-demo" } })
-      .sort({ createdAt: 1 })
-      .select("id")
-      .lean<{ id: string }>();
-    if (oldest) await MemberModel.updateOne({ id: oldest.id }, { $set: { clerkUserId: user.id, email } });
-  }
+  // The first account owns the workspace; give it an owner row to act through.
+  await claimWorkspace(user);
 
   setSessionCookie(req, res, user.id, user.tokenVersion);
   res.status(201).json({ user: publicUser(user) });
