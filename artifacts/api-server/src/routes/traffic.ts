@@ -1734,6 +1734,43 @@ function plainSignatureRequest(
   };
 }
 
+// A retainer is the paper, not the paragraph: when a request carries only the
+// typed terms, the retainer uploaded to the case is still what the client is
+// there to read. Every read path resolves it the same way, so the signing page,
+// the office record and the signed PDF agree on the file.
+const DOC_SUMMARY_FIELDS = "id caseId name type size category uploadedAt";
+type SignatureDocSummary = {
+  id: string;
+  caseId: string;
+  name: string;
+  type?: string | null;
+  size: number;
+  category?: string | null;
+  uploadedAt: Date;
+  dataUrl?: string;
+};
+
+async function retainerDocumentFor(tenantId: string, caseId: string, withData = false) {
+  const docs = await DocumentModel.find({ tenantId, caseId })
+    .select(withData ? `${DOC_SUMMARY_FIELDS} dataUrl` : DOC_SUMMARY_FIELDS)
+    .sort({ uploadedAt: -1 })
+    .lean<SignatureDocSummary[]>();
+  return docs.find((doc) => documentCategoryOf(doc) === "retainer") ?? null;
+}
+
+async function documentForSignatureRequest(
+  request: { tenantId: string; caseId: string; documentId?: string | null },
+  withData = false,
+) {
+  if (request.documentId) {
+    const doc = await DocumentModel.findOne({ id: request.documentId, tenantId: request.tenantId })
+      .select(withData ? `${DOC_SUMMARY_FIELDS} dataUrl` : DOC_SUMMARY_FIELDS)
+      .lean<SignatureDocSummary>();
+    if (doc) return doc;
+  }
+  return retainerDocumentFor(request.tenantId, request.caseId, withData);
+}
+
 router.get("/cases/:id/signature-requests", async (req, res): Promise<void> => {
   const tenantId = tenantOf(res);
   const parsed = ListSignatureRequestsParams.safeParse(req.params);
@@ -1754,10 +1791,18 @@ router.get("/cases/:id/signature-requests", async (req, res): Promise<void> => {
     ? await DocumentModel.find({ tenantId, id: { $in: docIds } }).select("id name").lean()
     : [];
   const docNameById = new Map(docs.map((doc) => [doc.id, doc.name]));
+  // Rows written before the retainer was attached by default still name the
+  // file the client actually reads.
+  const fallbackDoc = requests.some((request) => !request.documentId)
+    ? await retainerDocumentFor(tenantId, parsed.data.id)
+    : null;
   res.json(
     ListSignatureRequestsResponse.parse({
       data: requests.map((request) =>
-        plainSignatureRequest(request, request.documentId ? docNameById.get(request.documentId) ?? null : null),
+        plainSignatureRequest(
+          request,
+          request.documentId ? docNameById.get(request.documentId) ?? null : fallbackDoc?.name ?? null,
+        ),
       ),
     }),
   );
@@ -1786,13 +1831,20 @@ router.post("/cases/:id/signature-requests", async (req, res): Promise<void> => 
     return;
   }
   let documentName: string | null = null;
-  if (data.documentId) {
-    const doc = await DocumentModel.findOne({ id: data.documentId, tenantId, caseId: caseItem.id }).lean();
+  let documentId: string | null = data.documentId || null;
+  if (documentId) {
+    const doc = await DocumentModel.findOne({ id: documentId, tenantId, caseId: caseItem.id }).lean();
     if (!doc) {
       res.status(404).json({ error: "Document not found" });
       return;
     }
     documentName = doc.name;
+  } else {
+    // A retainer typed from the template still refers to the retainer on file,
+    // so the client is shown the paper rather than an empty panel.
+    const retainer = await retainerDocumentFor(tenantId, caseItem.id);
+    documentId = retainer?.id ?? null;
+    documentName = retainer?.name ?? null;
   }
   const request = await SignatureRequestModel.create({
     id: randomUUID(),
@@ -1800,7 +1852,7 @@ router.post("/cases/:id/signature-requests", async (req, res): Promise<void> => 
     caseId: caseItem.id,
     clientId: caseItem.clientId,
     title: data.title,
-    documentId: data.documentId || null,
+    documentId,
     agreementText: data.agreementText || null,
     status: "pending",
     token: randomToken(),
@@ -1859,7 +1911,7 @@ router.get("/cases/:id/signature-requests/:requestId", async (req, res): Promise
   }
   const [client, doc] = await Promise.all([
     ClientModel.findOne({ id: request.clientId, tenantId }).select("fullName").lean(),
-    request.documentId ? DocumentModel.findOne({ id: request.documentId, tenantId }).select("name").lean() : null,
+    documentForSignatureRequest(request),
   ]);
   res.json(
     GetSignatureRecordResponse.parse({
@@ -1868,7 +1920,7 @@ router.get("/cases/:id/signature-requests/:requestId", async (req, res): Promise
       title: request.title,
       status: request.status,
       agreementText: request.agreementText ?? null,
-      documentId: request.documentId ?? null,
+      documentId: doc?.id ?? null,
       documentName: doc?.name ?? null,
       signerName: request.signerName ?? null,
       signatureData: request.signatureData ?? null,
@@ -2240,14 +2292,12 @@ publicRouter.get("/sign/:token", async (req, res): Promise<void> => {
     CaseModel.findOne({ id: request.caseId }).lean(),
     ClientModel.findOne({ id: request.clientId }).lean(),
   ]);
-  const doc = request.documentId
-    ? await DocumentModel.findOne({ id: request.documentId }).select("name type size").lean()
-    : null;
+  const doc = await documentForSignatureRequest(request);
   res.json(
     GetSignatureRequestResponse.parse({
       title: request.title,
       agreementText: request.agreementText ?? null,
-      documentId: request.documentId ?? null,
+      documentId: doc?.id ?? null,
       documentName: doc?.name ?? null,
       documentType: doc?.type ?? null,
       documentSize: doc?.size ?? null,
@@ -2270,13 +2320,13 @@ publicRouter.get("/sign/:token/document", async (req, res): Promise<void> => {
     return;
   }
   const request = await SignatureRequestModel.findOne({ token: parsed.data.token }).lean();
-  if (!request || !request.documentId) {
+  if (!request) {
     res.status(404).json({ error: "No document attached to this request" });
     return;
   }
-  const doc = await DocumentModel.findOne({ id: request.documentId, tenantId: request.tenantId }).lean();
-  if (!doc) {
-    res.status(404).json({ error: "Document not found" });
+  const doc = await documentForSignatureRequest(request, true);
+  if (!doc?.dataUrl) {
+    res.status(404).json({ error: "No document attached to this request" });
     return;
   }
   res.json(
@@ -2342,9 +2392,7 @@ publicRouter.post("/sign/:token", async (req, res): Promise<void> => {
       CaseModel.findOne({ id: request.caseId, tenantId: request.tenantId }).lean(),
       ClientModel.findOne({ id: request.clientId, tenantId: request.tenantId }).lean(),
       OrganizationModel.findOne({ id: request.tenantId }).lean(),
-      request.documentId
-        ? DocumentModel.findOne({ id: request.documentId, tenantId: request.tenantId }).lean()
-        : null,
+      documentForSignatureRequest(request, true),
     ]);
     let sourceBytes: Uint8Array | null = null;
     if (sourceDoc?.dataUrl?.includes(",")) {

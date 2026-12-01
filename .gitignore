@@ -55,8 +55,6 @@ temp_interactive_push.bat
 qa-shots/
 
 # Local env files & Clerk accountless state (never commit keys)
-.env
-.env.local
 .env.*.local
 .clerk/
 
@@ -74,3 +72,4 @@ __pycache__/
 
 # Local agent harness scratch data
 .conversation/hall9/
+config.bat

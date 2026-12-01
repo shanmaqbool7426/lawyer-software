@@ -1243,6 +1243,9 @@ function CaseDetailPage() {
   const uploadDoc = useCreateDocument();
   const docsQuery = useListCaseDocuments(id, { query: { queryKey: getListCaseDocumentsQueryKey(id), staleTime: 10000 } });
   const docs = docsQuery.data?.data || [];
+  // The file a retainer request carries: the newest retainer uploaded to this
+  // case (signed copies are filed under the same category afterwards).
+  const retainerDoc = () => docs.find((doc) => doc.category === 'retainer');
 
   // Trust ledger + signature requests
   const trustQuery = useListTrustEntries(id, { query: { queryKey: getListTrustEntriesQueryKey(id) } });
@@ -1272,6 +1275,7 @@ function CaseDetailPage() {
   const sigDelete = useDeleteSignatureRequest();
   const sigSend = useSendSignatureRequest();
   const [sigForm, setSigForm] = useState({ title: '', documentId: '', agreementText: '' });
+  const [sigEmailOnCreate, setSigEmailOnCreate] = useState(true);
   const [copiedSig, setCopiedSig] = useState('');
   const [sigNotice, setSigNotice] = useState<Record<string, string>>({});
   const sigFormRef = useRef<HTMLDivElement>(null);
@@ -1291,13 +1295,17 @@ function CaseDetailPage() {
   });
   const addSignatureRequest = () => {
     if (!sigForm.title.trim()) return;
+    const emailNow = sigEmailOnCreate;
     sigCreate.mutate(
       { id, data: { title: sigForm.title.trim(), documentId: sigForm.documentId || undefined, agreementText: sigForm.agreementText || undefined } },
       {
-        onSuccess: () => {
+        onSuccess: (created) => {
           queryClient.invalidateQueries({ queryKey: getListSignatureRequestsQueryKey(id) });
           setSigForm({ title: '', documentId: '', agreementText: '' });
           setShowSigForm(false);
+          // Sending is the point of the request, so the office can ask for it
+          // now instead of finding the row and pressing Email afterwards.
+          if (emailNow) sendSignature(created.id);
         },
       },
     );
@@ -1346,11 +1354,21 @@ function CaseDetailPage() {
       'Court costs, disbursements and any attendance outside this scope are extra and will be quoted before they are incurred.',
       'I understand that no particular outcome is guaranteed, that I must tell the office at once if my contact details change, and that I may end this retainer in writing at any time.',
     ].filter(Boolean).join('\n\n');
-    setSigForm({ title: 'Retainer agreement', documentId: '', agreementText: terms });
+    // The retainer uploaded to the file is the paper the client signs; the
+    // typed terms sit under it as the short explanation.
+    setSigForm({ title: 'Retainer agreement', documentId: retainerDoc()?.id ?? '', agreementText: terms });
     setShowSigForm(true);
     setSigNotice((current) => ({ ...current, __template: 'Terms filled from this file — check the fee line, then create the link.' }));
     setTimeout(() => sigFormRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60);
   };
+  // Opening the form with nothing chosen attaches the retainer already on the
+  // case, so the signing page shows the file rather than a bare paragraph.
+  useEffect(() => {
+    if (!showSigForm) return;
+    const retainer = retainerDoc();
+    if (!retainer) return;
+    setSigForm((current) => (current.documentId ? current : { ...current, documentId: retainer.id }));
+  }, [showSigForm, docs]);
   // The sheet stays mounted (hidden on screen) so a reprint is one click and
   // the print dialog never opens twice for the same click.
   useEffect(() => {
@@ -1638,17 +1656,21 @@ function CaseDetailPage() {
               </select>
             </div>
             <div className="form-field full">
-              <label className="form-label">Agreement text <span className="muted">(shown instead of a document)</span></label>
+              <label className="form-label">Agreement text <span className="muted">(shown under the document)</span></label>
               <textarea className="textarea" data-testid="input-sign-agreement" style={{ minHeight: 96 }} value={sigForm.agreementText} onChange={(e) => setSigForm({ ...sigForm, agreementText: e.target.value })} placeholder="I, the client, retain Docketline to represent me on this matter…" />
             </div>
           </div>
           {sigNotice.__template && <div className="sig-notice" data-testid="notice-retainer-template" style={{ marginTop: 10 }}>{sigNotice.__template}</div>}
+          <label className="check-row" data-testid="label-sign-email-on-create" style={{ marginTop: 10 }}>
+            <input type="checkbox" data-testid="checkbox-sign-email-on-create" checked={sigEmailOnCreate} onChange={(e) => setSigEmailOnCreate(e.target.checked)} />
+            <span>Email the signing link to the client as soon as it is created</span>
+          </label>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
             <button className="button button-ghost" data-testid="button-retainer-template" onClick={useRetainerTemplate} title="Fill the terms from this file's fee and ticket" style={{ marginTop: 0 }}><FileText size={13} /> Use retainer template</button>
             <button className="button button-primary" data-testid="button-add-signature" disabled={sigCreate.isPending || !sigForm.title.trim() || (!sigForm.documentId && !sigForm.agreementText.trim())} onClick={addSignatureRequest} style={{ marginTop: 0 }}>{sigCreate.isPending ? <Loader2 className="animate-spin" size={15} /> : <PenLine size={15} />} Create signing link</button>
           </div>
           {sigCreate.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }}>Signature request was not created.</div>}
-          <div className="sig-notice" style={{ marginTop: 8 }}>The client opens a private link, reads the document in place, ticks that they have read it, and signs with their finger or mouse. Nothing is emailed until you press Email.</div>
+          <div className="sig-notice" style={{ marginTop: 8 }}>If a retainer is already on this file it is attached automatically, so the client reads the document on the signing page. Email can be re-sent, or the link copied, from the request row at any time.</div>
         </div>}
       </section>
 
