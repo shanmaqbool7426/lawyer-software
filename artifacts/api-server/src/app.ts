@@ -1,4 +1,4 @@
-import express, { type Express } from "express";
+import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import cors from "cors";
 import pinoHttp from "pino-http";
 import cookieParser from "cookie-parser";
@@ -78,5 +78,20 @@ app.use("/api", (req, res, next) => {
   }
   next();
 }, tenantContext, router);
+
+// Last stop: anything thrown inside a route becomes a JSON answer the SPA can
+// read, and is logged once with its stack. Without this Express 5 replies with
+// an HTML page and nothing is recorded.
+app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+  logger.error(
+    { err, method: req.method, url: req.originalUrl?.split("?")[0] },
+    "Unhandled request error",
+  );
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+  res.status(500).json({ error: "Something went wrong on the server." });
+});
 
 export default app;

@@ -204,8 +204,8 @@ export function TeamPage() {
       <>
         <div className="eyebrow" style={{ marginBottom: 16 }}>Account / Team</div>
         <div className="card" style={{ padding: 26 }}>
-          <div className="team-blocked"><ShieldCheck size={20} /><strong>Only the workspace owner can manage the team.</strong></div>
-          <p className="page-copy">Ask the owner of this workspace to add people or change what they can open.</p>
+          <div className="team-blocked"><ShieldCheck size={20} /><strong>Only the owner can manage the team.</strong></div>
+          <p className="page-copy">Ask the owner to add people or change what they can open.</p>
         </div>
       </>
     );

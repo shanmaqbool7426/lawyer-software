@@ -4,7 +4,7 @@ import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
 import {
   Activity, AlertCircle, ArrowDownToLine, ArrowLeft, ArrowRight, BarChart3, Bell, BriefcaseBusiness,
-  Building2, Calendar, CalendarClock, Camera, Car, Check, ClipboardList, Copy, Download, ExternalLink, Eye, FilePlus2,
+  Calendar, CalendarClock, Camera, Car, Check, ClipboardList, Copy, Download, ExternalLink, Eye, FilePlus2,
   FileSpreadsheet, FileText, FolderOpen, Import, KeyRound, LayoutDashboard, Link2, Loader2, LogOut, Mail,
   NotebookPen, PenLine, Phone, Plus, Receipt, Search, Settings2, ShieldCheck, Trash2, TrendingUp,
   Upload, UserRound, Users, UsersRound, X, ReceiptText, Wallet, CalendarDays, ShieldAlert, Gavel, RefreshCw,
@@ -25,14 +25,14 @@ import {
 import {
   getGetCaseQueryKey, getGetClientQueryKey, getGetDashboardQueryKey, getGetNotificationsQueryKey,
   getGetReportsAnalyticsQueryKey, getGetReportCollectionsQueryKey, getGetReportsSummaryQueryKey, getListCasesQueryKey, getListCaseDocumentsQueryKey, getListClientsQueryKey,
-  getListSignatureRequestsQueryKey, getListTrustEntriesQueryKey, getListWorkspacesQueryKey, getExportReportQueryKey,
-  getGetSignatureRecordQueryKey, getPortalView, getSignatureDocument, getSignatureRequest, signSignatureRequest, downloadPortalDocument, setWorkspaceId,
+  getListSignatureRequestsQueryKey, getListTrustEntriesQueryKey, getExportReportQueryKey,
+  getGetSignatureRecordQueryKey, getPortalView, getSignatureDocument, getSignatureRequest, signSignatureRequest, downloadPortalDocument,
   useCommitImport, useCreateCase, useCreateClient, useCreateCourtDate, useCreateDocument, useCreateNote,
-  useCreatePayment, useCreatePortalLink, useCreateSignatureRequest, useCreateTrustEntry, useCreateWorkspace,
+  useCreatePayment, useCreatePortalLink, useCreateSignatureRequest, useCreateTrustEntry,
   useDeleteCase, useDeleteCaseNote, useDeleteClient, useDeleteCourtDate, useDeleteSignatureRequest,
   useDeleteTrustEntry, useExportReport, useGetCalendarFeed, useGetCase, useGetClient, useGetDashboard, useGetMe,
   useGetNotifications, useGetReportsAnalytics, useGetReportCollections, useGetReportsSummary, useHealthCheck, useListCases, useListCaseDocuments, useListClients,
-  useListSignatureRequests, useListTrustEntries, useListWorkspaces, usePreviewImport, useRegenerateCalendarFeed,
+  useListSignatureRequests, useListTrustEntries, usePreviewImport, useRegenerateCalendarFeed,
   useRevokePortalLink, useRecordClientConflictCheck, useSendPortalEmail, useRefundCasePayment, useUpdateCase, useUpdateCaseNote, useUpdateClient, useVoidCasePayment,
   useGetSignatureRecord, useSendSignatureRequest,
 } from '@workspace/api-client-react';
@@ -282,7 +282,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   const blockedModule = me.data && activeModule !== null && !allowed.has(activeModule) ? activeModule : null;
   const membershipError = (me.error as { data?: { code?: string; error?: string } } | null)?.data;
   const accessBlocked = membershipError?.code === 'not_a_member' || membershipError?.code === 'disabled'
-    ? membershipError.error || 'Ask the workspace owner to add your email to the team.'
+    ? membershipError.error || 'Ask the owner to add your email to the team.'
     : null;
   // If /api/me failed for any other reason, keep every link so a network blip
   // does not lock the desk out; the module gate waits for real data.
@@ -292,7 +292,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   const visible = me.data ? NAV_ITEMS.filter((item) => allowed.has(item.key)) : offline ? NAV_ITEMS : [];
   const home = visible[0] ?? NAV_ITEMS[0];
   const blockedItem = NAV_ITEMS.find((item) => item.key === blockedModule);
-  const roleLabel = me.data ? (me.data.role === 'owner' ? 'Workspace owner' : 'Team member') : undefined;
+  const roleLabel = me.data ? (me.data.role === 'owner' ? 'Owner' : 'Team member') : undefined;
   const noModules = !!me.data && visible.length === 0;
   // Home belongs to the overview module, so a member without it lands on their
   // first module instead of a dead end the moment they sign in.
@@ -305,15 +305,15 @@ function Shell({ children }: { children: React.ReactNode }) {
   return <div className="app-shell">
     <aside className="sidebar">
       <Link href="/" className="brand" data-testid="link-brand" style={{ color: 'inherit', textDecoration: 'none', display: 'flex', gap: 10, alignItems: 'center' }}><div className="brand-mark">TT</div><div><div className="brand-name">Docketline</div><div className="brand-sub">Ontario traffic law</div></div></Link>
-      <div className="nav-label">Workspace</div><nav>{nav}</nav>
+      <div className="nav-label">Practice</div><nav>{nav}</nav>
        <div className="nav-label">Account</div>{!demoMode && <NavLink href="/account" icon={KeyRound}>Your account</NavLink>}<button className="nav-link" data-testid="link-sign-out" onClick={() => signOut?.()}><LogOut /><span>Sign out</span></button>
       <div className="sidebar-foot"><IdentityBadge role={roleLabel} /><div style={{ display: 'flex', alignItems: 'center', gap: 7, marginTop: 14, color: 'hsl(var(--sidebar-foreground) / .5)', fontSize: 10 }}><div className="health-dot" style={{ width: 6, height: 6 }} /> {health.isError ? 'Offline mode' : health.isLoading ? 'Checking system' : 'System operational'}</div></div>
     </aside>
     <div className="main-column">
       <div className="mobile-top"><Link href="/" data-testid="link-mobile-brand" style={{ color: 'inherit', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 9 }}><div className="brand-mark">TT</div><strong>Docketline</strong></Link><Link href="/account" data-testid="link-mobile-account" style={{ color: 'inherit' }}><UserRound size={18} /></Link></div>
       <div className="mobile-nav">{nav}</div>
-      <header className="topbar"><div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}><WorkspaceSwitcher /><div className="muted" style={{ fontSize: 12 }}>Ontario / <strong style={{ color: 'hsl(var(--foreground))' }}>Operations desk</strong></div></div><div style={{ display: 'flex', alignItems: 'center', gap: 14 }}><div className="health-dot" /><span className="muted" style={{ fontSize: 11 }}>{health.isError ? 'Connection issue' : 'Synced just now'}</span><NotificationsBell /><WorkspaceSettings /></div></header>
-      <main className="page-wrap fade-in">{me.isLoading || redirectingHome ? <LoadingState rows={4} /> : noModules ? <EmptyState title="No modules on this account yet" copy="The workspace owner has not given this account any sidebar modules. Ask them to add what you need, then reload this page." /> : blockedModule ? <EmptyState title={`${blockedItem?.label ?? 'This module'} is not part of your access`} copy="Ask the workspace owner to grant this module to your account, then reload the page." action={<Link href={home.href} className="button button-primary" data-testid="link-module-home">Go to {home.label}</Link>} /> : children}</main>
+      <header className="topbar"><div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}><div className="muted" style={{ fontSize: 12 }}>Ontario / <strong style={{ color: 'hsl(var(--foreground))' }}>Operations desk</strong></div></div><div style={{ display: 'flex', alignItems: 'center', gap: 14 }}><div className="health-dot" /><span className="muted" style={{ fontSize: 11 }}>{health.isError ? 'Connection issue' : 'Synced just now'}</span><NotificationsBell /><WorkspaceSettings /></div></header>
+      <main className="page-wrap fade-in">{me.isLoading || redirectingHome ? <LoadingState rows={4} /> : noModules ? <EmptyState title="No modules on this account yet" copy="The owner has not given this account any sidebar modules. Ask them to add what you need, then reload this page." /> : blockedModule ? <EmptyState title={`${blockedItem?.label ?? 'This module'} is not part of your access`} copy="Ask the owner to grant this module to your account, then reload the page." action={<Link href={home.href} className="button button-primary" data-testid="link-module-home">Go to {home.label}</Link>} /> : children}</main>
     </div>
   </div>;
 }
@@ -355,74 +355,10 @@ function AnimatedNumber({ value, prefix = '', suffix = '' }: { value: number; pr
   return <>{prefix}{display.toLocaleString()}{suffix}</>;
 }
 
-// ─── Workspace / notifications / calendar sync ──────────────────────────────
-const WORKSPACE_KEY = 'docketline_workspace';
+// ─── Notifications / calendar sync ──────────────────────────────────────────
 const copyText = async (text: string) => {
   try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
 };
-
-function WorkspaceSwitcher() {
-  const workspaces = useListWorkspaces({ query: { queryKey: getListWorkspacesQueryKey(), staleTime: 60000 } });
-  const create = useCreateWorkspace();
-  const [current, setCurrent] = useState('');
-  const [adding, setAdding] = useState(false);
-  const [name, setName] = useState('');
-  useEffect(() => {
-    const stored = localStorage.getItem(WORKSPACE_KEY) || '';
-    if (stored) setWorkspaceId(stored);
-    setCurrent(stored);
-  }, []);
-  const options = workspaces.data?.data ?? [];
-  const selected = current || workspaces.data?.defaultWorkspaceId || '';
-  const switchTo = (id: string) => {
-    setCurrent(id);
-    localStorage.setItem(WORKSPACE_KEY, id);
-    setWorkspaceId(id || null);
-    queryClient.invalidateQueries();
-  };
-  const submitWorkspace = () => {
-    if (!name.trim()) return;
-    create.mutate({ data: { name: name.trim() } }, {
-      onSuccess: (ws) => {
-        queryClient.invalidateQueries({ queryKey: getListWorkspacesQueryKey() });
-        setName('');
-        setAdding(false);
-        switchTo(ws.id);
-      },
-    });
-  };
-  return (
-    <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 6 }}>
-      <Building2 size={13} className="muted" />
-      <select
-        className="select"
-        data-testid="select-workspace"
-        style={{ minHeight: 30, maxWidth: 170 }}
-        value={selected}
-        disabled={workspaces.isLoading}
-        onChange={(e) => switchTo(e.target.value)}
-        title="Switch workspace"
-      >
-        {options.map((ws) => <option key={ws.id} value={ws.id}>{ws.name}</option>)}
-      </select>
-      <button className="button button-ghost" data-testid="button-new-workspace" style={{ minHeight: 30, padding: '0 7px' }} title="New workspace" onClick={() => setAdding((v) => !v)}><Plus size={13} /></button>
-      {adding && (
-        <>
-          <div className="popover-backdrop" onClick={() => setAdding(false)} />
-          <div className="topbar-popover" style={{ minWidth: 260 }} data-testid="panel-new-workspace">
-            <div className="notif-head">New workspace</div>
-            <div style={{ padding: '12px 14px' }}>
-              <div className="form-kicker" style={{ marginBottom: 6 }}>Each workspace keeps its own clients, cases and numbering.</div>
-              <input className="field" data-testid="input-workspace-name" style={{ minHeight: 32 }} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. North York office" onKeyDown={(e) => e.key === 'Enter' && submitWorkspace()} />
-              {create.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }}>Workspace could not be created.</div>}
-              <button className="button button-primary" data-testid="button-create-workspace" style={{ marginTop: 10 }} disabled={create.isPending || !name.trim()} onClick={submitWorkspace}>{create.isPending ? <Loader2 className="animate-spin" size={14} /> : <Plus size={14} />} Create workspace</button>
-            </div>
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
 
 const NOTIF_ICONS: Record<string, { icon: typeof Bell; bg: string; color: string }> = {
   'court-date': { icon: CalendarClock, bg: 'hsl(var(--accent) / .12)', color: 'hsl(var(--accent))' },
@@ -486,7 +422,7 @@ function WorkspaceSettings() {
   };
   return (
     <div style={{ position: 'relative' }}>
-      <button className="button button-ghost" data-testid="button-settings" style={{ minHeight: 30, padding: '0 8px' }} onClick={() => setOpen((v) => !v)} title="Workspace settings"><Settings2 size={14} /></button>
+      <button className="button button-ghost" data-testid="button-settings" style={{ minHeight: 30, padding: '0 8px' }} onClick={() => setOpen((v) => !v)} title="Calendar sync"><Settings2 size={14} /></button>
       {open && (
         <>
           <div className="popover-backdrop" onClick={() => setOpen(false)} />
@@ -593,7 +529,7 @@ function OnboardingCard({ caseCount, clientCount }: { caseCount: number; clientC
     <section className="card detail-card onboard-card" data-testid="section-onboarding">
       <div className="section-head">
         <div>
-          <div className="section-title">Set up your workspace</div>
+          <div className="section-title">Set up your practice</div>
           <div className="section-kicker">Four small steps and Docketline is running at full tilt.</div>
         </div>
         <button className="button button-ghost" data-testid="button-dismiss-onboarding" style={{ minHeight: 27, padding: '0 8px' }} onClick={() => setDismissed(true)}><X size={13} /></button>
