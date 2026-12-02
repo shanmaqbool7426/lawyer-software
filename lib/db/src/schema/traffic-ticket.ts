@@ -212,6 +212,35 @@ const documentSchema = new Schema(
 
 documentSchema.index({ tenantId: 1, caseId: 1, category: 1 });
 
+// A Vercel function drops any request body over ~4.5 MB, so a 6 MB PDF is
+// uploaded in base64 pieces and stitched together when the last one lands.
+// Pieces wait here; an hour-old session is swept by Mongo's TTL monitor.
+const uploadSessionSchema = new Schema(
+  {
+    id: { type: String, required: true, unique: true, index: true, default: uid },
+    tenantId: { type: String, required: true, index: true },
+    caseId: { type: String, required: true, index: true },
+    name: { type: String, required: true },
+    type: { type: String, default: null },
+    size: { type: Number, required: true, default: 0 },
+    category: { type: String, default: null },
+    uploadedBy: { type: String, default: null },
+    chunks: {
+      type: [
+        new Schema(
+          { index: { type: Number, required: true }, data: { type: String, required: true } },
+          { _id: false, versionKey: false },
+        ),
+      ],
+      default: [],
+    },
+    createdAt: { type: Date, default: () => new Date() },
+  },
+  { versionKey: false },
+);
+
+uploadSessionSchema.index({ createdAt: 1 }, { expireAfterSeconds: 3600 });
+
 const organizationSchema = new Schema(
   {
     id: { type: String, required: true, unique: true, index: true, default: uid },
@@ -374,6 +403,7 @@ export type Payment = InferSchemaType<typeof paymentSchema>;
 export type Note = InferSchemaType<typeof noteSchema>;
 export type CourtDate = InferSchemaType<typeof courtDateSchema>;
 export type CaseDocument = InferSchemaType<typeof documentSchema>;
+export type UploadSession = InferSchemaType<typeof uploadSessionSchema>;
 export type Organization = InferSchemaType<typeof organizationSchema>;
 export type TrustEntry = InferSchemaType<typeof trustEntrySchema>;
 export type SignatureRequest = InferSchemaType<typeof signatureRequestSchema>;
@@ -388,6 +418,7 @@ export const PaymentModel: Model<Payment> = model<Payment>("Payment", paymentSch
 export const NoteModel: Model<Note> = model<Note>("Note", noteSchema);
 export const CourtDateModel: Model<CourtDate> = model<CourtDate>("CourtDate", courtDateSchema);
 export const DocumentModel: Model<CaseDocument> = model<CaseDocument>("CaseDocument", documentSchema);
+export const UploadSessionModel: Model<UploadSession> = model<UploadSession>("UploadSession", uploadSessionSchema);
 export const OrganizationModel: Model<Organization> = model<Organization>("Organization", organizationSchema);
 export const TrustEntryModel: Model<TrustEntry> = model<TrustEntry>("TrustEntry", trustEntrySchema);
 export const SignatureRequestModel: Model<SignatureRequest> = model<SignatureRequest>("SignatureRequest", signatureRequestSchema);

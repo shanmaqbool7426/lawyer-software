@@ -105,6 +105,7 @@ import {
   PaymentModel,
   SignatureRequestModel,
   TrustEntryModel,
+  UploadSessionModel,
 } from "@workspace/db";
 import {
   addNote,
@@ -182,6 +183,7 @@ function parseStatusFromText(text: string): string | null {
   if (/\b(w\/d|withdrawn)\b/.test(lower)) return "Withdrawn";
   if (/\b(resolved|settled|reduced|plea)\b/.test(lower)) return "Resolved";
   if (/\b(closed?)\b/.test(lower)) return "Closed";
+  if (/\bconfirm(ed|ation)\b/.test(lower)) return "Confirmed";
   if (/\bfiled\b/.test(lower)) return "Filed";
   if (/\bresummon(ed)?\b/.test(lower)) return "Resummoned";
   if (/\bdisclosure\b/.test(lower)) return "Disclosure Requested";
@@ -1091,6 +1093,64 @@ function plainDocument(doc: {
 const memberName = (res: { locals: Record<string, unknown> }) =>
   (res.locals as { member?: { name?: string } }).member?.name || "Admin";
 
+// Requests and responses that pass through the Vercel function cap out around
+// 4.5 MB, so a bigger document travels in base64 pieces instead of one body.
+// Sizes below are counted in encoded characters, not bytes.
+const UPLOAD_PIECE_CHARS = 2_400_000;
+const UPLOAD_MAX_CHARS = 12_000_000;
+const UPLOAD_MAX_PIECES = 12;
+// Divisible by 4 so a slice of base64 never lands mid-character.
+const READ_PIECE_CHARS = 3_000_000;
+const DATA_URL_RE = /^data:[\w.+-]+\/[\w.+-]+;base64,/;
+const BASE64_BODY_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+const UPLOAD_ID_RE = /^[0-9a-f-]{36}$/i;
+
+const intParam = (value: unknown, fallback = 0): number => {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.trunc(n) : fallback;
+};
+
+// The paper is the evidence of the date. When the disclosure package (or the
+// request for it) lands on the file and nobody has dated it yet, date it now
+// so the docket and the disclosure chase stop asking.
+async function afterDocumentSaved(
+  tenantId: string,
+  caseItem: { id: string; status?: string | null; disclosureRequestedDate?: string | null; disclosureReceivedDate?: string | null },
+  docName: string,
+  category: string,
+  author: string,
+) {
+  const caseSet: Record<string, unknown> = { updatedAt: new Date() };
+  const todayString = firmDay(new Date());
+  if (category === "disclosure" && !caseItem.disclosureReceivedDate) {
+    caseSet.disclosureReceivedDate = todayString;
+  }
+  if (category === "disclosure_request" && !caseItem.disclosureRequestedDate) {
+    caseSet.disclosureRequestedDate = todayString;
+  }
+  // The court's confirmation is what "Confirmed" means, so filing the paper
+  // also moves the matter to that status when it has not got there already.
+  const confirmedNow = category === "confirmation" && caseItem.status !== "Confirmed";
+  if (confirmedNow) {
+    caseSet.status = "Confirmed";
+  }
+  await CaseModel.updateOne({ id: caseItem.id, tenantId }, { $set: caseSet });
+  if (caseSet.disclosureReceivedDate) {
+    await addNote(tenantId, caseItem.id, `Disclosure received — "${docName}" added to the file.`, author);
+  } else if (caseSet.disclosureRequestedDate) {
+    await addNote(tenantId, caseItem.id, `Disclosure requested — "${docName}" added to the file.`, author);
+  }
+  if (category === "confirmation") {
+    await createAuditNote(
+      tenantId,
+      caseItem.id,
+      confirmedNow
+        ? `Court confirmation filed — "${docName}" added; status set to Confirmed.`
+        : `Court confirmation filed — "${docName}" added to the file.`,
+    );
+  }
+}
+
 router.get("/cases/:id/documents", async (req, res): Promise<void> => {
   const tenantId = tenantOf(res);
   const parsed = ListCaseDocumentsParams.safeParse(req.params);
@@ -1129,7 +1189,7 @@ router.post("/cases/:id/documents", async (req, res): Promise<void> => {
     return;
   }
   const data = parsed.data;
-  if (!/^data:[\w.+-]+\/[\w.+-]+;base64,/.test(data.dataUrl)) {
+  if (!DATA_URL_RE.test(data.dataUrl)) {
     res.status(400).json({ error: "The file did not arrive intact. Pick it again." });
     return;
   }
@@ -1147,25 +1207,154 @@ router.post("/cases/:id/documents", async (req, res): Promise<void> => {
     uploadedBy: author,
   });
 
-  // The paper is the evidence of the date. When the disclosure package (or the
-  // request for it) lands on the file and nobody has dated it yet, date it now
-  // so the docket and the disclosure chase stop asking.
-  const caseSet: Record<string, unknown> = { updatedAt: new Date() };
-  const today = firmDay(new Date());
-  if (category === "disclosure" && !caseItem.disclosureReceivedDate) {
-    caseSet.disclosureReceivedDate = today;
-  }
-  if (category === "disclosure_request" && !caseItem.disclosureRequestedDate) {
-    caseSet.disclosureRequestedDate = today;
-  }
-  await CaseModel.updateOne({ id: params.data.id, tenantId }, { $set: caseSet });
-  if (caseSet.disclosureReceivedDate) {
-    await addNote(tenantId, caseItem.id, `Disclosure received — "${doc.name}" added to the file.`, author);
-  } else if (caseSet.disclosureRequestedDate) {
-    await addNote(tenantId, caseItem.id, `Disclosure requested — "${doc.name}" added to the file.`, author);
-  }
+  await afterDocumentSaved(tenantId, caseItem, doc.name, category, author);
   res.status(201).json(CreateDocumentResponse.parse(plainDocument(doc.toObject() as any)));
 });
+
+// ─── Large documents: piece upload ──────────────────────────────────────────
+// The browser slices the data URL; each piece arrives in its own small request
+// and the completed session becomes one ordinary document.
+
+router.post("/cases/:id/documents/uploads", async (req, res): Promise<void> => {
+  const tenantId = tenantOf(res);
+  const caseId = String(req.params.id ?? "");
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  if (!caseId || !name) {
+    res.status(400).json({ error: "The file name is missing. Pick the file again." });
+    return;
+  }
+  const caseItem = await CaseModel.findOne({ id: caseId, tenantId, isDeleted: { $ne: true } }).lean();
+  if (!caseItem) {
+    res.status(404).json({ error: "Case not found" });
+    return;
+  }
+  const category = typeof body.category === "string" ? body.category : null;
+  const session = await UploadSessionModel.create({
+    id: randomUUID(),
+    tenantId,
+    caseId,
+    name: name.slice(0, 200),
+    type: typeof body.type === "string" ? body.type : null,
+    size: Math.max(0, intParam(body.size)),
+    category,
+    uploadedBy: memberName(res),
+  });
+  res.status(201).json({ uploadId: session.id, pieceChars: UPLOAD_PIECE_CHARS });
+});
+
+router.put("/cases/:id/documents/uploads/:uploadId", async (req, res): Promise<void> => {
+  const tenantId = tenantOf(res);
+  const caseId = String(req.params.id ?? "");
+  const uploadId = String(req.params.uploadId ?? "");
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  if (!UPLOAD_ID_RE.test(uploadId)) {
+    res.status(400).json({ error: "That upload is not valid. Start the file again." });
+    return;
+  }
+  const index = intParam(body.index, -1);
+  const data = typeof body.data === "string" ? body.data : "";
+  if (index < 0 || index >= UPLOAD_MAX_PIECES) {
+    res.status(400).json({ error: "That file is too large. Keep a document under about 9 MB." });
+    return;
+  }
+  const looksRight = index === 0 ? DATA_URL_RE.test(data) : BASE64_BODY_RE.test(data);
+  if (!looksRight || data.length > UPLOAD_PIECE_CHARS + 64) {
+    res.status(400).json({ error: "A piece of the file did not arrive intact. Try again." });
+    return;
+  }
+  const session = await UploadSessionModel.findOne({ id: uploadId, tenantId, caseId });
+  if (!session) {
+    res.status(404).json({ error: "That upload expired. Pick the file again." });
+    return;
+  }
+  const chunks = (session.chunks ?? []).filter((chunk) => Number(chunk.index) !== index);
+  chunks.push({ index, data } as any);
+  const totalChars = chunks.reduce((sum, chunk) => sum + String(chunk.data ?? "").length, 0);
+  if (totalChars > UPLOAD_MAX_CHARS) {
+    await UploadSessionModel.deleteOne({ id: uploadId });
+    res.status(413).json({ error: "That file is too large. Keep a document under about 9 MB." });
+    return;
+  }
+  session.set("chunks", chunks);
+  await session.save();
+  res.json({ uploadId, received: chunks.length, expected: Number(body.total ?? 0) || undefined });
+});
+
+router.post("/cases/:id/documents/uploads/:uploadId/complete", async (req, res): Promise<void> => {
+  const tenantId = tenantOf(res);
+  const caseId = String(req.params.id ?? "");
+  const uploadId = String(req.params.uploadId ?? "");
+  if (!UPLOAD_ID_RE.test(uploadId)) {
+    res.status(400).json({ error: "That upload is not valid. Start the file again." });
+    return;
+  }
+  const caseItem = await CaseModel.findOne({ id: caseId, tenantId, isDeleted: { $ne: true } }).lean();
+  if (!caseItem) {
+    res.status(404).json({ error: "Case not found" });
+    return;
+  }
+  const session = await UploadSessionModel.findOne({ id: uploadId, tenantId, caseId });
+  if (!session) {
+    res.status(404).json({ error: "That upload expired. Pick the file again." });
+    return;
+  }
+  const pieces = [...(session.chunks ?? [])].sort((a, b) => Number(a.index) - Number(b.index));
+  const contiguous = pieces.every((piece, i) => Number(piece.index) === i);
+  if (!pieces.length || !contiguous) {
+    res.status(400).json({ error: "Some pieces of the file are missing. Upload it again." });
+    return;
+  }
+  const dataUrl = pieces.map((piece) => String(piece.data ?? "")).join("");
+  if (!DATA_URL_RE.test(dataUrl) || dataUrl.length > UPLOAD_MAX_CHARS) {
+    await UploadSessionModel.deleteOne({ id: uploadId });
+    res.status(400).json({ error: "The file did not arrive intact. Pick it again." });
+    return;
+  }
+  const category = session.category ?? guessDocumentCategory(session.name);
+  const author = session.uploadedBy || memberName(res);
+  const doc = await DocumentModel.create({
+    id: randomUUID(),
+    tenantId,
+    caseId,
+    name: session.name.trim().slice(0, 200),
+    type: session.type || null,
+    size: session.size ?? 0,
+    dataUrl,
+    category,
+    uploadedBy: author,
+  });
+  await UploadSessionModel.deleteOne({ id: uploadId });
+  await afterDocumentSaved(tenantId, caseItem, doc.name, category, author);
+  res.status(201).json(CreateDocumentResponse.parse(plainDocument(doc.toObject() as any)));
+});
+
+// A document too big for one response is read back the same way it arrived.
+router.get("/cases/:id/documents/:documentId/data", async (req, res): Promise<void> => {
+  const tenantId = tenantOf(res);
+  const caseItem = await CaseModel.findOne({ id: String(req.params.id ?? ""), tenantId }).lean();
+  if (!caseItem) {
+    res.status(404).json({ error: "Case not found" });
+    return;
+  }
+  const doc = await DocumentModel.findOne({
+    id: String(req.params.documentId ?? ""),
+    caseId: String(req.params.id ?? ""),
+    tenantId,
+  })
+    .select("dataUrl")
+    .lean();
+  if (!doc) {
+    res.status(404).json({ error: "Document not found" });
+    return;
+  }
+  const total = doc.dataUrl.length;
+  const offset = Math.min(Math.max(0, intParam(req.query.offset) - (intParam(req.query.offset) % 4)), Math.max(0, total - 1));
+  const data = doc.dataUrl.slice(offset, offset + READ_PIECE_CHARS);
+  const nextOffset = offset + data.length < total ? offset + data.length : null;
+  res.json({ offset, nextOffset, total, data });
+});
+
 
 router.patch("/cases/:id/documents/:documentId", async (req, res): Promise<void> => {
   const tenantId = tenantOf(res);
@@ -2306,6 +2495,34 @@ publicRouter.get("/portal/:token/documents/:documentId", async (req, res): Promi
       dataUrl: doc.dataUrl,
     }),
   );
+});
+
+publicRouter.get("/portal/:token/documents/:documentId/data", async (req, res): Promise<void> => {
+  const parsed = DownloadPortalDocumentParams.safeParse(req.params);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.message });
+    return;
+  }
+  const client = await ClientModel.findOne({ portalToken: parsed.data.token, isDeleted: { $ne: true } }).lean();
+  if (!client) {
+    res.status(404).json({ error: "Portal link not found" });
+    return;
+  }
+  const clientCases = await CaseModel.find({ tenantId: client.tenantId, clientId: client.id })
+    .select("id")
+    .lean();
+  const doc = await DocumentModel.findOne({ id: parsed.data.documentId, tenantId: client.tenantId })
+    .select("caseId dataUrl")
+    .lean();
+  if (!doc || !clientCases.some((caseItem) => caseItem.id === doc.caseId)) {
+    res.status(404).json({ error: "Document not found" });
+    return;
+  }
+  const total = doc.dataUrl.length;
+  const offset = Math.min(Math.max(0, intParam(req.query.offset) - (intParam(req.query.offset) % 4)), Math.max(0, total - 1));
+  const data = doc.dataUrl.slice(offset, offset + READ_PIECE_CHARS);
+  const nextOffset = offset + data.length < total ? offset + data.length : null;
+  res.json({ offset, nextOffset, total, data });
 });
 
 publicRouter.get("/sign/:token", async (req, res): Promise<void> => {

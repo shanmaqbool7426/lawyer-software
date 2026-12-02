@@ -1324,7 +1324,7 @@ components:
         partType: { type: string }
         status:
           type: string
-          enum: [Open, Disclosure Requested, Filed, Resummoned, Awaiting Trial, Withdrawn, Resolved, Closed]
+          enum: [Open, Disclosure Requested, Filed, Confirmed, Resummoned, Awaiting Trial, Withdrawn, Resolved, Closed]
         totalFee: { type: number, minimum: 0 }
         retainerAmount: { type: number }
         retainerPaidDate: { type: string, format: date }
@@ -1383,7 +1383,7 @@ components:
         partType: { type: ["string", "null"] }
         status:
           type: string
-          enum: [Open, Disclosure Requested, Filed, Resummoned, Awaiting Trial, Withdrawn, Resolved, Closed]
+          enum: [Open, Disclosure Requested, Filed, Confirmed, Resummoned, Awaiting Trial, Withdrawn, Resolved, Closed]
         totalFee: { type: number, minimum: 0 }
         retainerAmount: { type: ["number", "null"] }
         retainerPaidDate: { type: ["string", "null"], format: date }
@@ -1477,7 +1477,7 @@ components:
     DocumentCategory:
       type: string
       description: Which paper in the case file this is. Drives the case-file checklist.
-      enum: [ticket, licence, photo_id, filing, court_notice, disclosure_request, disclosure, suspension, vehicle, abstract, retainer, evidence, correspondence, outcome, other]
+      enum: [ticket, licence, photo_id, filing, confirmation, court_notice, disclosure_request, disclosure, suspension, vehicle, abstract, retainer, evidence, correspondence, outcome, other]
     DocumentSummary:
       type: object
       required: [id, caseId, name, size, uploadedAt, category]

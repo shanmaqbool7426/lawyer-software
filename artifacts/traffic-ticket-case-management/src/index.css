@@ -171,6 +171,8 @@
 .pill-referral, .pill-google, .pill-repeat-client, .pill-lawyer-referral, .pill-other { background: hsl(var(--chart-4) / .12); color: hsl(var(--chart-4)); }
 .pill-disclosure-requested, .pill-resummoned, .pill-awaiting-trial { background: hsl(var(--chart-3) / .15); color: hsl(32 78% 34%); }
 .pill-filed { background: hsl(var(--chart-4) / .13); color: hsl(var(--chart-4)); }
+.pill-confirmed { background: hsl(var(--chart-2) / .16); color: hsl(150 62% 26%); }
+.confirmation-prompt { border-left: 3px solid hsl(var(--chart-2) / .6); }
 .pill-withdrawn { background: hsl(var(--destructive) / .11); color: hsl(var(--destructive)); }
 .pill-default { background: hsl(var(--muted)); color: hsl(var(--muted-foreground)); }
 .pill-void { background: hsl(var(--muted)); color: hsl(var(--muted-foreground)); text-decoration: line-through; }

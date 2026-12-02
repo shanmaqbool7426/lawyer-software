@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tan
 import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
 import {
-  Activity, AlertCircle, ArrowDownToLine, ArrowLeft, ArrowRight, BarChart3, Bell, BriefcaseBusiness,
+  Activity, AlertCircle, ArrowDownToLine, ArrowLeft, ArrowRight, BadgeCheck, BarChart3, Bell, BriefcaseBusiness,
   Calendar, CalendarClock, Camera, Car, Check, ClipboardList, Copy, Download, ExternalLink, Eye, FilePlus2,
   FileSpreadsheet, FileText, FolderOpen, Import, KeyRound, LayoutDashboard, Link2, Loader2, LogOut, Mail,
   NotebookPen, PenLine, Phone, Plus, Receipt, Search, Settings2, ShieldCheck, Trash2, TrendingUp,
@@ -18,6 +18,7 @@ import { AuthProvider, useAuthState } from '@/lib/auth';
 import { AccountPage, ForgotPasswordPage, ResetPasswordPage, SignInPage, SignUpPage } from '@/pages/auth';
 import { CaseDocuments } from '@/components/CaseDocuments';
 import { formatBytes, prepareChecked, type PreparedFile } from '@/lib/upload';
+import { readPortalDocumentDataUrl, uploadDocument } from '@/lib/docTransfer';
 import { CATEGORY_LABEL, missingCategories } from '@/lib/caseFile';
 import {
   AreaChart, Area, BarChart, Bar, Cell, PieChart, Pie, Tooltip, ResponsiveContainer, XAxis, YAxis, CartesianGrid, Legend,
@@ -26,7 +27,7 @@ import {
   getGetCaseQueryKey, getGetClientQueryKey, getGetDashboardQueryKey, getGetNotificationsQueryKey,
   getGetReportsAnalyticsQueryKey, getGetReportCollectionsQueryKey, getGetReportsSummaryQueryKey, getListCasesQueryKey, getListCaseDocumentsQueryKey, getListClientsQueryKey,
   getListSignatureRequestsQueryKey, getListTrustEntriesQueryKey, getExportReportQueryKey, getListInvoicesQueryKey,
-  getGetSignatureRecordQueryKey, getPortalView, getSignatureDocument, getSignatureRequest, signSignatureRequest, downloadPortalDocument,
+  getGetSignatureRecordQueryKey, getPortalView, getSignatureDocument, getSignatureRequest, signSignatureRequest,
   useCommitImport, useCreateCase, useCreateClient, useCreateCourtDate, useCreateDocument, useCreateNote,
   useCreatePayment, useCreatePortalLink, useCreateSignatureRequest, useCreateTrustEntry,
   useDeleteCase, useDeleteCaseNote, useDeleteClient, useDeleteCourtDate, useDeleteSignatureRequest,
@@ -45,7 +46,7 @@ const basePath = import.meta.env.BASE_URL.replace(/\/$/, '');
 // Set from /api/auth/status before anything renders: a demo deployment skips
 // sign-in and shows a placeholder identity.
 let demoMode = false;
-const statuses = ['Open', 'Disclosure Requested', 'Filed', 'Resummoned', 'Awaiting Trial', 'Withdrawn', 'Resolved', 'Closed'];
+const statuses = ['Open', 'Disclosure Requested', 'Filed', 'Confirmed', 'Resummoned', 'Awaiting Trial', 'Withdrawn', 'Resolved', 'Closed'];
 const leadSources = ['Referral', 'Website', 'Google Search', 'Google Ads', 'Meta Ads', 'AI Assistant / Chatbot', 'Walk-in', 'Repeat Client', 'Other'];
 const money = (value = 0) => new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD' }).format(value);
 // The API explains refusals in plain language ("Record who received the money.").
@@ -1348,6 +1349,33 @@ function CaseDetailPage() {
   // case (signed copies are filed under the same category afterwards).
   const retainerDoc = () => docs.find((doc) => doc.category === 'retainer');
 
+  // Court confirmation: once a matter is Confirmed the paper that proves it
+  // belongs on the file — one tap here, and it shows up in the client portal.
+  const confirmationInput = useRef<HTMLInputElement>(null);
+  const [confirmationUpload, setConfirmationUpload] = useState<{ state: 'idle' | 'busy' | 'error'; error?: string }>({ state: 'idle' });
+  const confirmationDocs = docs.filter((doc) => doc.category === 'confirmation');
+  const uploadConfirmation = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setConfirmationUpload({ state: 'busy' });
+    const prepared = await prepareChecked(file);
+    if ('error' in prepared) {
+      setConfirmationUpload({ state: 'error', error: prepared.error });
+      return;
+    }
+    try {
+      await uploadDocument(id, prepared.file, 'confirmation');
+      queryClient.invalidateQueries({ queryKey: getListCaseDocumentsQueryKey(id) });
+      queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(id) });
+      queryClient.invalidateQueries({ queryKey: getListCasesQueryKey() });
+      queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() });
+      setConfirmationUpload({ state: 'idle' });
+    } catch (err) {
+      setConfirmationUpload({ state: 'error', error: err instanceof Error ? err.message : 'The confirmation could not be uploaded.' });
+    }
+  };
+
   // Trust ledger + signature requests
   const trustQuery = useListTrustEntries(id, { query: { queryKey: getListTrustEntriesQueryKey(id) } });
   const trustCreate = useCreateTrustEntry();
@@ -1586,6 +1614,24 @@ function CaseDetailPage() {
       <div className="case-strip-cell"><span>Documents</span><strong data-testid="text-strip-doc-count">{docs.length}{(() => { const gaps = missingCategories(item, docs.map((doc) => doc.category)).length; return gaps ? <span className="casefile-missing-inline"> · {gaps} missing</span> : null; })()}</strong></div>
     </div>
     {editing ? <section className="card detail-card" style={{ marginBottom: 18 }}><div className="section-head"><div><div className="section-title">Edit case record</div><div className="section-kicker">Changes save back to the case register.</div></div><button className="button button-accent" data-testid="button-save-case" disabled={update.isPending} onClick={saveEdit}>{update.isPending ? <Loader2 className="animate-spin" size={15} /> : <Check size={15} />} Save changes</button></div><div className="form-grid">{[['intakeDate','Intake date','date'],['offenceDate','Offence date','date'],['officeCode','Office code','text'],['courtLocation','Court location','text'],['totalFee','Total fee (CAD)','number'],['nextFollowUpDate','Next follow-up','date']].map(([key, label, type]) => <div className="form-field" key={key}><label className="form-label">{label}</label><input className="field" type={type} data-testid={`input-edit-${key}`} value={form[key] || ''} onChange={(e) => setField(key, e.target.value)} /></div>)}<div className="form-field"><label className="form-label">Status</label><select className="select" data-testid="select-edit-status" value={form.status || ''} onChange={(e) => setField('status', e.target.value)}>{statuses.map((entry) => <option key={entry}>{entry}</option>)}</select></div><div className="form-field full"><label className="form-label">Tickets</label><TicketRowsEditor rows={ticketRows} onChange={setTicketRows} /></div><details className="intake-extra"><summary>Edit ticket, vehicle, driver, court, fees &amp; outcome details</summary><div className="form-grid" style={{ marginTop: 14 }}>{[['responseDeadline','Response deadline','date'],['citationIssuingAgency','Issuing agency','text'],['officerName','Officer name','text'],['officerBadgeNumber','Badge number','text'],['offenceLocation','Offence location','text'],['speedAlleged','Speed alleged','number'],['speedLimit','Speed limit','number'],['licencePlate','Licence plate','text'],['licencePlateRegion','Plate region','text'],['vehicleMake','Make','text'],['vehicleModel','Model','text'],['vehicleYear','Vehicle year','number'],['vehicleColour','Colour','text'],['vehicleVIN','VIN','text'],['driversLicenceNumber','Licence number','text'],['driversLicenceRegion','Licence region','text'],['driversLicenceExpiry','Licence expiry','date'],['courtFileNumber','Court file no.','text'],['courtRoomNumber','Room','text'],['courtJurisdiction','Jurisdiction','text'],['hearingType','Hearing type','text'],['partType','Part type','text'],['retainerAmount','Retainer amount','number'],['retainerPaidDate','Retainer paid date','date'],['setFine','Set fine','number'],['victimSurcharge','Victim surcharge','number'],['disbursements','Disbursements','number'],['outcome','Outcome','text'],['reducedCharge','Reduced charge','text'],['courtFineAmount','Court fine (CAD)','number'],['demeritPoints','Demerit points','number'],['closedDate','Closed date','date'],['assignedTo','Assigned to','text']].map(([key, label, type]) => <div className="form-field" key={key}><label className="form-label">{label}</label><input className="field" type={type} data-testid={`input-edit-${key}`} value={form[key] || ''} onChange={(e) => setField(key, e.target.value)} /></div>)}<div className="form-field"><label className="form-label">Speed unit</label><select className="select" value={form.speedUnit || 'km/h'} onChange={(e) => setField('speedUnit', e.target.value)}><option>km/h</option><option>mph</option></select></div><div className="form-field"><label className="form-label">Licence suspended</label><select className="select" value={form.licenceSuspended || ''} onChange={(e) => setField('licenceSuspended', e.target.value)}><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select></div><div className="form-field"><label className="form-label">Priority</label><select className="select" value={form.priority || 'Normal'} onChange={(e) => setField('priority', e.target.value)}>{['Low', 'Normal', 'High', 'Urgent'].map((p) => <option key={p}>{p}</option>)}</select></div><div className="form-field full"><label className="form-label">Tags <span className="muted">(comma separated)</span></label><input className="field" value={form.tags || ''} onChange={(e) => setField('tags', e.target.value)} /></div><div className="form-field"><label className="form-label">Disclosure requested</label><input className="field" type="date" value={form.disclosureRequestedDate || ''} onChange={(e) => setField('disclosureRequestedDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Disclosure received</label><input className="field" type="date" value={form.disclosureReceivedDate || ''} onChange={(e) => setField('disclosureReceivedDate', e.target.value)} /></div></div></details></div>{update.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 13 }}>Could not save changes.</div>}</section> : null}
+    {item.status === 'Confirmed' && confirmationDocs.length === 0 && <section className="card detail-card confirmation-prompt" data-testid="section-confirmation">
+      <input ref={confirmationInput} type="file" accept="image/*,application/pdf" hidden data-testid="input-confirmation-upload" onChange={uploadConfirmation} />
+      <div className="section-head">
+        <div>
+          <div className="section-title">Court confirmation</div>
+          <div className="section-kicker">This matter is marked <strong>Confirmed</strong>. Attach the court's confirmation — the stamped notice or acceptance email — so it stays on the file and appears in the client portal.</div>
+        </div>
+        <BadgeCheck size={19} style={{ color: 'hsl(var(--chart-2))' }} />
+      </div>
+      <div className="button-row" style={{ marginTop: 14 }}>
+        <button type="button" className="button button-accent" data-testid="button-upload-confirmation" disabled={confirmationUpload.state === 'busy'} onClick={() => confirmationInput.current?.click()}>
+          {confirmationUpload.state === 'busy' ? <Loader2 className="animate-spin" size={15} /> : <Upload size={15} />}
+          {confirmationUpload.state === 'busy' ? 'Uploading…' : 'Attach confirmation'}
+        </button>
+        <span className="muted" style={{ fontSize: 11 }}>Photos are resized for you · PDFs up to about 9 MB</span>
+      </div>
+      {confirmationUpload.error && <div className="intake-warn" data-testid="status-confirmation-error">{confirmationUpload.error}</div>}
+    </section>}
     <div className="detail-grid"><div className="stack"><section className="card detail-card"><div className="section-head"><div><div className="section-title">Matter details</div><div className="section-kicker">The facts you need at a glance.</div></div><ClipboardList size={18} className="muted" /></div><div className="form-grid"><div><div className="form-label">Offence</div><div style={{ fontSize: 13, marginTop: 5 }}>{item.offenceDescription || 'Not provided'}</div></div><div><div className="form-label">Statute</div><div className="mono" style={{ marginTop: 5 }}>{item.statuteCode || '—'}</div></div><div><div className="form-label">Next follow-up</div><div style={{ fontSize: 13, marginTop: 5, color: 'hsl(var(--accent))' }}>{dateLabel(item.nextFollowUpDate)}</div></div><div><div className="form-label">Intake date</div><div className="mono" style={{ marginTop: 5 }}>{dateLabel(item.intakeDate)}</div></div>{([['Officer', item.officerName || ''], ['Badge number', item.officerBadgeNumber || ''], ['Issuing agency', item.citationIssuingAgency || ''], ['Court file no.', item.courtFileNumber || ''], ['Hearing', [item.hearingType, item.courtRoomNumber, item.courtJurisdiction].filter(Boolean).join(' · ')]] as [string, string][]).filter(([, value]) => value).map(([label, value]) => <div key={label}><div className="form-label">{label}</div><div className="mono" style={{ fontSize: 12, marginTop: 5 }}>{value}</div></div>)}{item.assignedTo ? <div><div className="form-label">Assigned to</div><div style={{ fontSize: 13, marginTop: 5 }}>{item.assignedTo}</div></div> : null}{(item.tags || []).length ? <div><div className="form-label">Tags</div><div style={{ fontSize: 13, marginTop: 5 }}>{(item.tags || []).join(', ')}</div></div> : null}{!hasVehicle ? <div style={{ gridColumn: '1 / -1' }} className="muted">Vehicle &amp; licence details are not recorded — use Edit record to add them.</div> : null}</div></section>
 
       {/* ── TICKETS ── */}
@@ -2711,12 +2757,12 @@ function PortalPage() {
     refetchInterval: 60000,
     refetchOnWindowFocus: true,
   });
-  const downloadDoc = async (documentId: string, name: string) => {
+  const downloadDoc = async (doc: { id: string; name: string; size?: number | null }) => {
     try {
-      const doc = await downloadPortalDocument(token, documentId);
+      const dataUrl = await readPortalDocumentDataUrl(token, doc);
       const anchor = document.createElement('a');
-      anchor.href = doc.dataUrl;
-      anchor.download = doc.name || name;
+      anchor.href = dataUrl;
+      anchor.download = doc.name;
       anchor.click();
     } catch { /* download failed */ }
   };
@@ -2937,10 +2983,11 @@ function PortalPage() {
               <div className="portal-block">
                 <div className="portal-block-title"><FileText size={13} /> Documents</div>
                 {c.documents.map((doc) => (
-                  <button className="portal-line portal-doc" key={doc.id} data-testid={`button-portal-doc-${doc.id}`} onClick={() => downloadDoc(doc.id, doc.name)}>
+                  <button className="portal-line portal-doc" key={doc.id} data-testid={`button-portal-doc-${doc.id}`} onClick={() => downloadDoc(doc)}>
                     <FileText size={13} />
                     <span style={{ fontWeight: 700 }}>{doc.name}</span>
-                    <span className="muted" style={{ fontSize: 10 }}>{formatBytes(doc.size)}</span>
+                    <span className="muted" style={{ fontSize: 10 }}>{doc.category ? `${CATEGORY_LABEL[doc.category]} · ` : ''}{formatBytes(doc.size)}</span>
+                    {doc.category === 'confirmation' && <span className="pill pill-confirmed" style={{ whiteSpace: 'nowrap' }}>Court confirmation</span>}
                     <Download size={13} style={{ marginLeft: 'auto', opacity: .5 }} />
                   </button>
                 ))}

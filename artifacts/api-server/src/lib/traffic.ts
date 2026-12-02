@@ -15,6 +15,9 @@ export const CASE_STATUSES = [
   "Open",
   "Disclosure Requested",
   "Filed",
+  // The court has the matter and has confirmed the filing — the confirmation
+  // document sits on the file from here on.
+  "Confirmed",
   "Resummoned",
   "Awaiting Trial",
   "Withdrawn",
