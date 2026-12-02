@@ -5,6 +5,9 @@ export const DOCUMENT_CATEGORIES = [
   "licence",
   "photo_id",
   "filing",
+  // The court's acknowledgement that the matter is filed — asked for as soon
+  // as a case is marked Confirmed.
+  "confirmation",
   "court_notice",
   "disclosure_request",
   "disclosure",
@@ -25,6 +28,7 @@ export const DOCUMENT_CATEGORY_LABELS: Record<DocumentCategory, string> = {
   licence: "Driver's licence",
   photo_id: "Photo ID",
   filing: "Filing / NOI",
+  confirmation: "Court confirmation",
   court_notice: "Court notice",
   disclosure_request: "Disclosure request",
   disclosure: "Disclosure",
@@ -48,6 +52,9 @@ const NAME_RULES: [RegExp, DocumentCategory][] = [
   [/disclosure[\s_-]*req|request[\s_-]*(for[\s_-]*)?disclosure/i, "disclosure_request"],
   [/disclosure|officer'?s?[\s_-]*notes|radar|lidar|laser|calibration|crown[\s_-]*brief/i, "disclosure"],
   [/notice[\s_-]*of[\s_-]*trial|trial[\s_-]*notice|court[\s_-]*notice|hearing[\s_-]*notice|resummon/i, "court_notice"],
+  // "Filed in court", "confirmed", "stamped"—the court's acknowledgement of
+  // the filing, which is a different paper from the NOI that asked for it.
+  [/confirm|stamped|court[\s_-]*filing|filed[\s_-]*in[\s_-]*court|acknowledg/i, "confirmation"],
   [/filing|filed|\bnoi\b|intention[\s_-]*to[\s_-]*appear|trial[\s_-]*request|early[\s_-]*resolution/i, "filing"],
   [/suspen|impound|\bavsp\b|\bstunt\b/i, "suspension"],
   [/abstract|driving[\s_-]*record|\bmto\b/i, "abstract"],

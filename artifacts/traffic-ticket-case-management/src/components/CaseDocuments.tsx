@@ -5,12 +5,13 @@ import {
   AlertCircle, Camera, Check, Download, Eye, FileText, Image as ImageIcon, Loader2, Paperclip, Plus, Trash2, Upload, X,
 } from 'lucide-react';
 import {
-  getDocument, getGetCaseQueryKey, getListCaseDocumentsQueryKey, getListCasesQueryKey,
-  useCreateDocument, useDeleteDocument, useListCaseDocuments, useUpdateDocument,
+  getGetCaseQueryKey, getListCaseDocumentsQueryKey, getListCasesQueryKey,
+  useDeleteDocument, useListCaseDocuments, useUpdateDocument,
 } from '@workspace/api-client-react';
 import type { DocumentCategory, DocumentSummary } from '@workspace/api-client-react';
 import { CASE_FILE, CATEGORY_LABEL, neededCategories } from '@/lib/caseFile';
 import { formatBytes, prepareChecked } from '@/lib/upload';
+import { readDocumentDataUrl, uploadDocument } from '@/lib/docTransfer';
 
 type CaseFacts = Parameters<typeof neededCategories>[0];
 
@@ -40,7 +41,6 @@ export function CaseDocuments({ caseId, facts }: { caseId: string; facts: CaseFa
   const queryClient = useQueryClient();
   const docsQuery = useListCaseDocuments(caseId, { query: { queryKey: getListCaseDocumentsQueryKey(caseId), staleTime: 10000 } });
   const docs = useMemo(() => docsQuery.data?.data ?? [], [docsQuery.data?.data]);
-  const upload = useCreateDocument();
   const refile = useUpdateDocument();
   const remove = useDeleteDocument();
 
@@ -48,6 +48,8 @@ export function CaseDocuments({ caseId, facts }: { caseId: string; facts: CaseFa
   const [showAll, setShowAll] = useState(false);
   const [dragOver, setDragOver] = useState<DocumentCategory | 'any' | null>(null);
   const [viewer, setViewer] = useState<{ name: string; type: string; url: string } | null>(null);
+  // Some formats (HEIC, exotic PDFs) reach us but the browser cannot paint them.
+  const [viewerBroken, setViewerBroken] = useState(false);
   const [actionError, setActionError] = useState('');
   const pickRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
@@ -97,19 +99,11 @@ export function CaseDocuments({ caseId, facts }: { caseId: string; facts: CaseFa
           continue;
         }
         try {
-          const saved = await upload.mutateAsync({
-            id: caseId,
-            data: {
-              name: prepared.file.name,
-              type: prepared.file.type,
-              size: prepared.file.size,
-              dataUrl: prepared.file.dataUrl,
-              ...(next.category ? { category: next.category } : {}),
-            },
-          });
+          const saved = await uploadDocument(caseId, prepared.file, next.category);
           patchQueue(next.key, { state: 'done', category: saved.category });
-        } catch {
-          patchQueue(next.key, { state: 'error', error: `${next.file.name}: upload failed. Check the connection and try again.` });
+        } catch (err) {
+          const reason = err instanceof Error && err.message ? err.message : 'upload failed. Check the connection and try again.';
+          patchQueue(next.key, { state: 'error', error: `${next.file.name}: ${reason}` });
         }
         refresh();
       }
@@ -169,8 +163,9 @@ export function CaseDocuments({ caseId, facts }: { caseId: string; facts: CaseFa
   const view = async (doc: DocumentSummary) => {
     setActionError('');
     try {
-      const full = await getDocument(caseId, doc.id);
-      const blob = await (await fetch(full.dataUrl)).blob();
+      const dataUrl = await readDocumentDataUrl(caseId, doc);
+      const blob = await (await fetch(dataUrl)).blob();
+      setViewerBroken(false);
       setViewer({ name: doc.name, type: doc.type || blob.type, url: URL.createObjectURL(blob) });
     } catch {
       setActionError(`Could not open ${doc.name}.`);
@@ -183,9 +178,9 @@ export function CaseDocuments({ caseId, facts }: { caseId: string; facts: CaseFa
   const download = async (doc: DocumentSummary) => {
     setActionError('');
     try {
-      const full = await getDocument(caseId, doc.id);
+      const dataUrl = await readDocumentDataUrl(caseId, doc);
       const anchor = document.createElement('a');
-      anchor.href = full.dataUrl;
+      anchor.href = dataUrl;
       anchor.download = doc.name;
       anchor.click();
     } catch {
@@ -352,13 +347,14 @@ export function CaseDocuments({ caseId, facts }: { caseId: string; facts: CaseFa
           <div className="casefile-viewer-bar" onClick={(event) => event.stopPropagation()}>
             <span>{viewer.name}</span>
             <a className="button button-ghost" href={viewer.url} target="_blank" rel="noopener noreferrer">Open in new tab</a>
+            <a className="button button-ghost" href={viewer.url} download={viewer.name} data-testid="button-viewer-download">Download</a>
             <button type="button" className="button button-ghost" aria-label="Close" onClick={closeViewer}><X size={14} /></button>
           </div>
           <div className="casefile-viewer-body" onClick={(event) => event.stopPropagation()}>
-            {viewer.type.startsWith('image/')
-              ? <img src={viewer.url} alt={viewer.name} />
-              : viewer.type === 'application/pdf'
-                ? <iframe src={viewer.url} title={viewer.name} />
+            {viewer.type.startsWith('image/') && !viewerBroken
+              ? <img src={viewer.url} alt={viewer.name} onError={() => setViewerBroken(true)} />
+              : viewer.type === 'application/pdf' && !viewerBroken
+                ? <iframe src={viewer.url} title={viewer.name} onError={() => setViewerBroken(true)} />
                 : <div className="casefile-viewer-none">No preview for this file type. <a href={viewer.url} download={viewer.name}>Download it</a>.</div>}
           </div>
         </div>,

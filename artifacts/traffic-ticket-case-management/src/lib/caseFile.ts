@@ -7,6 +7,7 @@ export const CASE_FILE: { key: DocumentCategory; label: string; hint: string }[]
   { key: 'licence', label: "Driver's licence", hint: 'Front and back of the licence' },
   { key: 'photo_id', label: 'Photo ID', hint: 'Passport, health card, PR card or other ID' },
   { key: 'filing', label: 'Filing / NOI', hint: 'Notice of intention to appear, trial or early-resolution request' },
+  { key: 'confirmation', label: 'Court confirmation', hint: "The court's confirmation that the matter is filed — stamped notice or acceptance email" },
   { key: 'court_notice', label: 'Court notice', hint: 'Notice of trial, hearing date, resummons' },
   { key: 'disclosure_request', label: 'Disclosure request', hint: 'The request sent to the prosecutor' },
   { key: 'disclosure', label: 'Disclosure', hint: "Officer's notes, radar/laser records, Crown brief" },
@@ -50,6 +51,9 @@ export function neededCategories(facts: CaseFacts): DocumentCategory[] {
     needed.push('outcome');
   } else {
     if (status !== 'Open') needed.push('filing');
+    // Marked Confirmed because the court took the filing — the court's own
+    // confirmation is the paper that proves it.
+    if (status === 'Confirmed' || status === 'Resummoned' || status === 'Awaiting Trial') needed.push('confirmation');
     if (status === 'Disclosure Requested' || AT_TRIAL.includes(status) || facts.disclosureRequestedDate) needed.push('disclosure_request');
     if (status === 'Awaiting Trial' || facts.disclosureReceivedDate) needed.push('disclosure');
     if (AT_TRIAL.includes(status)) needed.push('court_notice');
