@@ -3,13 +3,14 @@ import { Link, useLocation, useParams } from 'wouter';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle, ArrowLeft, Check, CheckCircle2, Clock, Copy, Download,
-  FilePlus2, FileText, FolderOpen, Loader2, Mail, Pencil, Plus,
+  FilePlus2, FileText, FolderOpen, Loader2, Mail, MessageCircle, Pencil, Plus,
   Receipt, Search, Send, Trash2, Undo2, X,
 } from 'lucide-react';
 import { PDFDownloadLink } from '@react-pdf/renderer';
 import { InvoicePDF } from '@/components/InvoicePDF';
 import { InvoiceForm, type InvoiceFormPayload } from '@/components/InvoiceForm';
 import { FIRM_SEAL_PATH, FIRM_LICENSEE, FIRM_NAME, FIRM_PAYMENTS_EMAIL, FIRM_PHONE, FIRM_TAGLINE, FIRM_WEBSITE } from '@/lib/brand';
+import { invoiceShareMessage, whatsappShareUrl } from '@/lib/share';
 import {
   getGetCaseQueryKey,
   getGetInvoiceQueryKey,
@@ -992,6 +993,29 @@ export function InvoiceDetailPage() {
               {send.isPending ? <Loader2 className="animate-spin" size={14} /> : <Mail size={14} />}
               {invoice.sentAt ? 'Resend to client' : 'Send to client'}
             </button>
+          )}
+          {invoice.status !== 'void' && (
+            // WhatsApp is how this office actually reaches clients: the message
+            // already carries the number, the total and the e-transfer address.
+            <a
+              className="button button-ghost"
+              href={whatsappShareUrl(
+                invoiceShareMessage({
+                  clientName: invoice.clientName,
+                  invoiceNumber: invoice.invoiceNumber,
+                  total: invoice.total,
+                  dueDate: invoice.dueDate,
+                  balanceOwing: invoice.status === 'paid' ? 0 : null,
+                }),
+                invoice.clientPhone,
+              )}
+              target="_blank"
+              rel="noreferrer"
+              title={invoice.clientPhone ? `Share with ${invoice.clientPhone} on WhatsApp` : 'Share on WhatsApp'}
+              data-testid="button-invoice-whatsapp"
+            >
+              <MessageCircle size={14} /> WhatsApp
+            </a>
           )}
           {invoice.status === 'draft' && (
             <button

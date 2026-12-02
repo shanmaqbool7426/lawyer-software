@@ -126,6 +126,7 @@ import { DOCUMENT_CATEGORY_LABELS, documentCategoryOf, guessDocumentCategory } f
 import { isEmailConfigured, portalLinkEmailHtml, sendEmail, signatureRequestEmailHtml } from "../lib/email";
 import { mirrorCourtDate, removeCourtMirror, refreshCourtMirrorForCase, removeCourtMirrorsForCase } from "../lib/courtSchedule";
 import { buildSignedRetainerPdf } from "../lib/retainerPdf";
+import { invoiceForCasePayment, reconcileCaseInvoice } from "../lib/caseInvoice";
 import { logger } from "../lib/logger";
 
 const router: IRouter = Router();
@@ -761,6 +762,9 @@ router.post("/cases/:id/payments", async (req, res): Promise<void> => {
     isRefund:       false,
   });
   const obj = payment.toObject();
+  // Taking money opens the paper: the client is owed an invoice for the file,
+  // so it is issued (or settled) with the receipt, not as a separate errand.
+  const invoice = await invoiceForCasePayment(tenantId, params.data.id, obj.id);
   res.status(201).json({
     id:             obj.id,
     caseId:         obj.caseId,
@@ -778,6 +782,10 @@ router.post("/cases/:id/payments", async (req, res): Promise<void> => {
     isRefund:       false,
     refundForId:    null,
     createdAt:      obj.createdAt      ?? null,
+    invoiceId:        invoice?.invoiceId        ?? null,
+    invoiceNumber:    invoice?.invoiceNumber    ?? null,
+    invoiceStatus:    invoice?.status           ?? null,
+    invoiceCreated:   invoice?.created          ?? false,
   });
 });
 
@@ -799,6 +807,7 @@ router.patch("/cases/:id/payments/:paymentId/void", async (req, res): Promise<vo
 
   await createAuditNote(tenantId, caseId,
     `Payment of $${Number((payment as any).amount).toFixed(2)} voided${reason ? ` — ${reason}` : ""}`);
+  await reconcileCaseInvoice(tenantId, caseId);
 
   const detail = await getCaseDetail(tenantId, caseId);
   if (!detail) { res.status(404).json({ error: "Case not found" }); return; }
@@ -852,6 +861,7 @@ router.post("/cases/:id/payments/:paymentId/refund", async (req, res): Promise<v
 
   await createAuditNote(tenantId, caseId,
     `Refund of $${refundAmt.toFixed(2)} issued for payment $${paymentId.slice(0, 8)}${reason ? ` — ${reason}` : ""}`);
+  await reconcileCaseInvoice(tenantId, caseId);
 
   const detail = await getCaseDetail(tenantId, caseId);
   if (!detail) { res.status(404).json({ error: "Case not found" }); return; }
@@ -882,6 +892,7 @@ router.delete("/cases/:id/payments/:paymentId", async (req, res): Promise<void> 
   }
 
   await PaymentModel.deleteOne({ id: paymentId, tenantId });
+  await reconcileCaseInvoice(tenantId, caseId);
   const detail = await getCaseDetail(tenantId, caseId);
   res.json(detail);
 });

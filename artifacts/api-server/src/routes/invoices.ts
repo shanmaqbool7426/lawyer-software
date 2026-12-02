@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import {
   CaseModel,
   ClientModel,
-  CounterModel,
   InvoiceModel,
   PaymentModel,
 } from "@workspace/db";
@@ -28,6 +27,7 @@ import {
 } from "@workspace/api-zod";
 import { isEmailConfigured, invoiceEmailHtml, sendEmail } from "../lib/email";
 import { getNextReceiptNumber, caseTotals } from "../lib/traffic";
+import { getNextInvoiceNumber } from "../lib/caseInvoice";
 
 const router: IRouter = Router();
 
@@ -43,15 +43,6 @@ function todayStr(): string {
 
 function randomToken(): string {
   return randomUUID().replace(/-/g, "");
-}
-
-async function getNextInvoiceNumber(tenantId: string): Promise<number> {
-  const counter = await CounterModel.findOneAndUpdate(
-    { key: `invoiceNumber:${tenantId}` },
-    { $inc: { value: 1 } },
-    { upsert: true, new: true },
-  ).lean();
-  return counter!.value;
 }
 
 function escapeRegExp(v: string) {
@@ -95,6 +86,9 @@ function plainInvoice(inv: {
   createdAt: Date;
   updatedAt: Date;
   clientName: string;
+  // The client's number travels with the invoice so the office can hand it
+  // over on WhatsApp without leaving the page and looking it up again.
+  clientPhone?: string | null;
   caseNumber?: number | null;
   settledReceipt?: string | null;
 }) {
@@ -103,6 +97,7 @@ function plainInvoice(inv: {
     invoiceNumber: inv.invoiceNumber,
     clientId: inv.clientId,
     clientName: inv.clientName,
+    clientPhone: inv.clientPhone ?? null,
     caseId: inv.caseId ?? null,
     caseNumber: inv.caseNumber ?? null,
     status: inv.status,
@@ -139,7 +134,7 @@ async function withRelations(
   const client = clientNameHint
     ? null
     : await ClientModel.findOne({ id: invoice.clientId, tenantId })
-        .select("fullName")
+        .select("fullName phone")
         .lean();
   let caseNumber: number | null = null;
   if (invoice.caseId) {
@@ -158,6 +153,7 @@ async function withRelations(
   return plainInvoice({
     ...invoice,
     clientName: clientNameHint ?? client?.fullName ?? "Unknown",
+    clientPhone: client?.phone ?? null,
     caseNumber,
     settledReceipt,
   } as any);
@@ -267,10 +263,11 @@ router.get("/invoices", async (req, res): Promise<void> => {
   const clientIds = Array.from(new Set(invoices.map((inv) => inv.clientId)));
   const clients = clientIds.length
     ? await ClientModel.find({ tenantId, id: { $in: clientIds } })
-        .select("id fullName")
+        .select("id fullName phone")
         .lean()
     : [];
   const clientNameById = new Map(clients.map((c) => [c.id, c.fullName]));
+  const clientPhoneById = new Map(clients.map((c) => [c.id, c.phone ?? null]));
 
   // Batch-load case numbers
   const caseIds = Array.from(new Set(invoices.map((inv) => inv.caseId).filter(Boolean) as string[]));
@@ -298,6 +295,7 @@ router.get("/invoices", async (req, res): Promise<void> => {
         plainInvoice({
           ...inv,
           clientName: clientNameById.get(inv.clientId) ?? "Unknown",
+          clientPhone: clientPhoneById.get(inv.clientId) ?? null,
           caseNumber: inv.caseId ? (caseNumberById.get(inv.caseId) ?? null) : null,
           settledReceipt: inv.paymentId ? (receiptByPaymentId.get(inv.paymentId) ?? null) : null,
         } as any),
@@ -380,6 +378,7 @@ router.post("/invoices", async (req, res): Promise<void> => {
       plainInvoice({
         ...invoice.toObject(),
         clientName: client.fullName,
+        clientPhone: client.phone ?? null,
         caseNumber,
       } as any),
     ),

@@ -1404,6 +1404,10 @@ components:
         isRefund: { type: boolean }
         refundForId: { type: ["string", "null"] }
         receiptNumber: { type: ["string", "null"] }
+        invoiceId: { type: ["string", "null"], description: Invoice issued (or settled) by this payment }
+        invoiceNumber: { type: ["number", "null"] }
+        invoiceStatus: { type: ["string", "null"], enum: [draft, sent, paid, void, null] }
+        invoiceCreated: { type: boolean, description: True when the payment opened a new invoice }
     PaymentInput:
       type: object
       required: [amount, date, method, receivedBy]

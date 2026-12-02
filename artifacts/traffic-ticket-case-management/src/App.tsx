@@ -7,7 +7,7 @@ import {
   Calendar, CalendarClock, Camera, Car, Check, ClipboardList, Copy, Download, ExternalLink, Eye, FilePlus2,
   FileSpreadsheet, FileText, FolderOpen, Import, KeyRound, LayoutDashboard, Link2, Loader2, LogOut, Mail,
   NotebookPen, PenLine, Phone, Plus, Receipt, Search, Settings2, ShieldCheck, Trash2, TrendingUp,
-  Upload, UserRound, Users, UsersRound, X, ReceiptText, Wallet, CalendarDays, ShieldAlert, Gavel, RefreshCw,
+  Upload, UserRound, Users, UsersRound, X, ReceiptText, Wallet, CalendarDays, ShieldAlert, Gavel, RefreshCw, MessageCircle,
 } from 'lucide-react';
 import { InvoicesPage, NewInvoicePage, EditInvoicePage, InvoiceDetailPage } from '@/pages/invoices';
 import { ExpensesPage, CaseExpensesPanel } from '@/pages/expenses';
@@ -25,7 +25,7 @@ import {
 import {
   getGetCaseQueryKey, getGetClientQueryKey, getGetDashboardQueryKey, getGetNotificationsQueryKey,
   getGetReportsAnalyticsQueryKey, getGetReportCollectionsQueryKey, getGetReportsSummaryQueryKey, getListCasesQueryKey, getListCaseDocumentsQueryKey, getListClientsQueryKey,
-  getListSignatureRequestsQueryKey, getListTrustEntriesQueryKey, getExportReportQueryKey,
+  getListSignatureRequestsQueryKey, getListTrustEntriesQueryKey, getExportReportQueryKey, getListInvoicesQueryKey,
   getGetSignatureRecordQueryKey, getPortalView, getSignatureDocument, getSignatureRequest, signSignatureRequest, downloadPortalDocument,
   useCommitImport, useCreateCase, useCreateClient, useCreateCourtDate, useCreateDocument, useCreateNote,
   useCreatePayment, useCreatePortalLink, useCreateSignatureRequest, useCreateTrustEntry,
@@ -38,6 +38,7 @@ import {
 } from '@workspace/api-client-react';
 import type { Case, CaseDetail, Client, Payment, SignatureRecord } from '@workspace/api-client-react';
 import { Link, Redirect, Route, Router as WouterRouter, Switch, useLocation, useParams } from 'wouter';
+import { invoiceShareMessage, invoiceTag, whatsappShareUrl } from '@/lib/share';
 
 const queryClient = new QueryClient();
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, '');
@@ -1189,7 +1190,15 @@ function CaseDetailPage() {
   const note = useCreateNote();
   const [editing, setEditing] = useState(false);
   const [paymentForm, setPaymentForm] = useState({ amount: '', date: localToday(), method: 'E-transfer', note: '', reference: '', allocationType: 'Installment', receivedBy: '' });
-  const [lastReceipt, setLastReceipt] = useState('');
+  // What the desk has to hand over after a payment: the receipt, and the
+  // invoice the payment opened or settled — both shareable without a detour.
+  const [lastPayment, setLastPayment] = useState<{
+    receipt: string;
+    amount: number;
+    total: number;
+    balance: number;
+    invoice: { id: string; number: number; status: string; created: boolean } | null;
+  } | null>(null);
   const [noteText, setNoteText] = useState('');
   const [noteVisible, setNoteVisible] = useState(false);
   const [form, setForm] = useState<Record<string, string>>({});
@@ -1209,14 +1218,27 @@ function CaseDetailPage() {
   const addPayment = () => {
     const receivedBy = paymentForm.receivedBy.trim();
     if (!paymentForm.amount || !receivedBy) return;
-    setLastReceipt('');
-    payment.mutate({ id, data: { amount: Number(paymentForm.amount), date: paymentForm.date, method: paymentForm.method, note: paymentForm.note || undefined, reference: paymentForm.reference.trim() || undefined, allocationType: paymentForm.allocationType as 'Retainer' | 'Installment' | 'Final Payment' | 'Disbursement' | 'General', receivedBy } }, {
+    const amount = Number(paymentForm.amount);
+    const total = item?.totalOwed ?? amount;
+    const balanceBefore = item?.balanceOwing ?? total;
+    setLastPayment(null);
+    payment.mutate({ id, data: { amount, date: paymentForm.date, method: paymentForm.method, note: paymentForm.note || undefined, reference: paymentForm.reference.trim() || undefined, allocationType: paymentForm.allocationType as 'Retainer' | 'Installment' | 'Final Payment' | 'Disbursement' | 'General', receivedBy } }, {
       onSuccess: (recorded) => {
         queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(id) });
         queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() });
         queryClient.invalidateQueries({ queryKey: getGetReportsSummaryQueryKey() });
         queryClient.invalidateQueries({ queryKey: getGetReportCollectionsQueryKey() });
-        setLastReceipt(recorded.receiptNumber ?? '');
+        queryClient.invalidateQueries({ queryKey: getListInvoicesQueryKey() });
+        const invoiceStatus = recorded.invoiceStatus ?? 'sent';
+        setLastPayment({
+          receipt: recorded.receiptNumber ?? '',
+          amount,
+          total,
+          balance: invoiceStatus === 'paid' ? 0 : Math.max(0, Math.round((balanceBefore - amount) * 100) / 100),
+          invoice: recorded.invoiceId && recorded.invoiceNumber != null
+            ? { id: recorded.invoiceId, number: recorded.invoiceNumber, status: invoiceStatus, created: !!recorded.invoiceCreated }
+            : null,
+        });
         setPaymentForm((current) => ({ ...current, amount: '', note: '', reference: '' }));
         setShowPaymentForm(false);
       },
@@ -1743,11 +1765,29 @@ function CaseDetailPage() {
       <div className="stack">
         <section className="card detail-card" data-testid="section-payments">
           <div className="section-head">
-            <div><div className="section-title">Payments</div><div className="section-kicker">A receipt number is issued automatically.</div></div>
+            <div><div className="section-title">Payments</div><div className="section-kicker">A receipt is issued and the case invoice is updated automatically.</div></div>
             <button className="button button-ghost" data-testid="button-toggle-payment-form" style={{ minHeight: 28, padding: '0 10px', whiteSpace: 'nowrap', flexShrink: 0 }} onClick={() => setShowPaymentForm((v) => !v)}>{showPaymentForm ? <X size={13} /> : <Plus size={13} />} {showPaymentForm ? 'Cancel' : 'Record payment'}</button>
           </div>
-          {!payment.isError && lastReceipt && <div style={{ color: 'hsl(var(--chart-2))', fontSize: 12, marginBottom: showPaymentForm ? 12 : 0 }} data-testid="text-payment-receipt">Receipt {lastReceipt} issued.</div>}
-          {!showPaymentForm && !lastReceipt && <div className="muted" style={{ fontSize: 12, padding: '6px 0' }}>No payment recorded on this file yet.</div>}
+          {!payment.isError && lastPayment && (
+            <div data-testid="text-payment-receipt" style={{ marginBottom: showPaymentForm ? 12 : 0 }}>
+              <div style={{ color: 'hsl(var(--chart-2))', fontSize: 12 }}>Receipt {lastPayment.receipt} issued.</div>
+              {lastPayment.invoice && (
+                <div style={{ marginTop: 8, borderTop: '1px solid hsl(var(--border))', paddingTop: 8 }}>
+                  <div style={{ fontSize: 12 }} data-testid="text-payment-invoice">
+                    Invoice {invoiceTag(lastPayment.invoice.number)}{' '}
+                    {lastPayment.invoice.status === 'paid'
+                      ? 'settled — paid in full.'
+                      : <>{lastPayment.invoice.created ? 'opened' : 'updated'} — <strong>{money(lastPayment.balance)}</strong> still owing.</>}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+                    <Link href={`/invoices/${lastPayment.invoice.id}`} className="button button-ghost" style={{ minHeight: 26, padding: '0 10px', fontSize: 11 }} data-testid="link-payment-invoice"><ReceiptText size={12} /> Open invoice</Link>
+                    <a href={whatsappShareUrl(invoiceShareMessage({ clientName: item?.clientName || 'there', invoiceNumber: lastPayment.invoice.number, total: lastPayment.total, balanceOwing: lastPayment.balance, receiptNumber: lastPayment.receipt }), item?.phone)} target="_blank" rel="noreferrer" className="button button-ghost" style={{ minHeight: 26, padding: '0 10px', fontSize: 11 }} data-testid="link-payment-whatsapp"><MessageCircle size={12} /> Share on WhatsApp</a>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {!showPaymentForm && !lastPayment && <div className="muted" style={{ fontSize: 12, padding: '6px 0' }}>No payment recorded on this file yet.</div>}
           {showPaymentForm && <div className="mini-form">
             <div className="form-field"><label className="form-label">Amount (CAD)</label><input className="field" type="number" min="0.01" data-testid="input-payment-amount" value={paymentForm.amount} onChange={(e) => setPaymentForm({ ...paymentForm, amount: e.target.value })} placeholder="250" /></div>
             <div className="form-grid" style={{ marginTop: 12 }}>

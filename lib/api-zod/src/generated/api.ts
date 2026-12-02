@@ -880,7 +880,11 @@ export const CreatePaymentResponse = zod.object({
   "isRefund": zod.boolean(),
   "refundForId": zod.string().nullish(),
   "receiptNumber": zod.string().nullish(),
-  "createdAt": zod.coerce.date().nullish()
+  "createdAt": zod.coerce.date().nullish(),
+  "invoiceId": zod.string().nullish(),
+  "invoiceNumber": zod.number().nullish(),
+  "invoiceStatus": zod.enum(["draft", "sent", "paid", "void"]).nullish(),
+  "invoiceCreated": zod.boolean().optional()
 })
 
 
@@ -1613,6 +1617,7 @@ const InvoiceZod = zod.object({
   "invoiceNumber": zod.number(),
   "clientId": zod.string(),
   "clientName": zod.string(),
+  "clientPhone": zod.string().nullish(),
   "caseId": zod.string().nullish(),
   "caseNumber": zod.number().nullish(),
   "status": zod.enum(["draft", "sent", "paid", "void"]),

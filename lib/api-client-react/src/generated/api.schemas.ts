@@ -305,6 +305,14 @@ export interface Payment {
   receiptNumber?: string | null;
   /** @nullable */
   createdAt?: string | null;
+  /** @nullable */
+  invoiceId?: string | null;
+  /** @nullable */
+  invoiceNumber?: number | null;
+  /** @nullable */
+  invoiceStatus?: "draft" | "sent" | "paid" | "void" | null;
+  /** True when the payment opened a new invoice */
+  invoiceCreated?: boolean;
 }
 
 export interface PaymentInput {
@@ -1126,6 +1134,8 @@ export interface Invoice {
   invoiceNumber: number;
   clientId: string;
   clientName: string;
+  /** @nullable */
+  clientPhone?: string | null;
   caseId?: string | null;
   caseNumber?: number | null;
   status: InvoiceStatus;
