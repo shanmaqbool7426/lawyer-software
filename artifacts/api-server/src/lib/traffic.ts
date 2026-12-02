@@ -24,6 +24,24 @@ export const CASE_STATUSES = [
 
 export const CLOSED_STATUSES = ["Withdrawn", "Resolved", "Closed"] as const;
 
+// A case is one client's bundle of notices. Each notice — its own number,
+// statute and description — is a ticket row inside that one case.
+export type CaseTicket = {
+  id: string;
+  ticketNumber: string | null;
+  statuteCode: string | null;
+  offenceDescription: string | null;
+};
+
+export const MAX_CASE_TICKETS = 20;
+
+type TicketSource = {
+  tickets?: Array<Partial<CaseTicket> | null> | null;
+  ticketNumber?: string | null;
+  statuteCode?: string | null;
+  offenceDescription?: string | null;
+};
+
 export type CaseListFilters = {
   tenantId: string;
   search?: string;
@@ -42,6 +60,7 @@ type CaseRow = {
   intakeDate: string;
   offenceDate: string;
   responseDeadline?: string | null;
+  tickets?: Array<Partial<CaseTicket> | null> | null;
   ticketNumber?: string | null;
   citationIssuingAgency?: string | null;
   officerName?: string | null;
@@ -178,24 +197,76 @@ export function caseTotals(
   };
 }
 
+/**
+ * Every screen reads a case's tickets through here. Cases opened before the
+ * array existed only have the legacy single-ticket columns, so those are
+ * promoted into a one-row array instead of being lost.
+ */
+export function caseTickets(row: TicketSource): CaseTicket[] {
+  const stored = (row.tickets ?? [])
+    .filter((ticket): ticket is Partial<CaseTicket> => Boolean(ticket))
+    .map((ticket) => ({
+      id: ticket.id || randomUUID(),
+      ticketNumber: ticket.ticketNumber ?? null,
+      statuteCode: ticket.statuteCode ?? null,
+      offenceDescription: ticket.offenceDescription ?? null,
+    }))
+    .filter((ticket) => ticket.ticketNumber || ticket.statuteCode || ticket.offenceDescription);
+  if (stored.length) return stored;
+  if (row.ticketNumber || row.statuteCode || row.offenceDescription) {
+    return [{
+      id: "legacy",
+      ticketNumber: row.ticketNumber ?? null,
+      statuteCode: row.statuteCode ?? null,
+      offenceDescription: row.offenceDescription ?? null,
+    }];
+  }
+  return [];
+}
+
+const ticketText = (value: unknown) =>
+  typeof value === "string" && value.trim() ? value.trim() : null;
+
+/**
+ * Writes go through here: blank rows are dropped (an empty ticket is not a
+ * ticket) and the list is capped so one case cannot grow unbounded.
+ */
+export function normaliseTickets(input: unknown): CaseTicket[] {
+  if (!Array.isArray(input)) return [];
+  return input
+    .filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object")
+    .map((row) => ({
+      id: typeof row.id === "string" && row.id ? row.id : randomUUID(),
+      ticketNumber: ticketText(row.ticketNumber),
+      statuteCode: ticketText(row.statuteCode),
+      offenceDescription: ticketText(row.offenceDescription),
+    }))
+    .filter((ticket) => ticket.ticketNumber || ticket.statuteCode || ticket.offenceDescription)
+    .slice(0, MAX_CASE_TICKETS);
+}
+
 export function toCase(row: CaseRow, payments: PaymentRow[] = []) {
   const money = caseTotals(row, payments);
   const totalFee = asNumber(row.totalFee);
   const disbursements = asNumber(row.disbursements ?? 0);
+  const tickets = caseTickets(row);
+  const firstTicket = tickets[0];
   return {
     id:           row.id,
     caseNumber:   row.caseNumber,
     clientId:     row.clientId,
     clientName:   row.clientName,
     phone:        row.phone,
-    // Citation / Ticket
-    ticketNumber:          row.ticketNumber,
+    // Citation / Ticket — the list, plus the first one mirrored into the
+    // single-ticket fields every older screen and report still reads.
+    tickets,
+    ticketNumber:          firstTicket?.ticketNumber ?? row.ticketNumber ?? null,
     citationIssuingAgency: row.citationIssuingAgency ?? null,
     officerName:           row.officerName           ?? null,
     officerBadgeNumber:    row.officerBadgeNumber    ?? null,
     // Offence
-    statuteCode:        row.statuteCode,
-    offenceDescription: row.offenceDescription,
+    statuteCode:        firstTicket?.statuteCode        ?? row.statuteCode ?? null,
+    offenceDescription: firstTicket?.offenceDescription ?? row.offenceDescription ?? null,
     offenceLocation:    row.offenceLocation     ?? null,
     speedAlleged:       row.speedAlleged        ?? null,
     speedLimit:         row.speedLimit          ?? null,
@@ -317,6 +388,9 @@ export async function getCaseRows(filters: CaseListFilters) {
     ors.push({
       $or: [
         { ticketNumber: caseRegex },
+        { "tickets.ticketNumber": caseRegex },
+        { "tickets.statuteCode": caseRegex },
+        { "tickets.offenceDescription": caseRegex },
         { statuteCode: caseRegex },
         { offenceDescription: caseRegex },
         { licencePlate: caseRegex },

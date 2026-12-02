@@ -118,6 +118,7 @@ import {
   getNextCaseNumber,
   getNextReceiptNumber,
   getNotificationFeed,
+  normaliseTickets,
   toCase,
 } from "../lib/traffic";
 import { randomToken } from "../lib/tenancy";
@@ -500,6 +501,12 @@ router.post("/cases", async (req, res): Promise<void> => {
     return;
   }
   const d = data as any;
+  // One case carries every ticket the client was handed. Older callers only
+  // send the single ticket fields, so those become the first row.
+  const tickets = d.tickets !== undefined
+    ? normaliseTickets(d.tickets)
+    : normaliseTickets([{ ticketNumber: d.ticketNumber, statuteCode: d.statuteCode, offenceDescription: d.offenceDescription }]);
+  const firstTicket = tickets[0];
   const newCase = await CaseModel.create({
     id:          randomUUID(),
     tenantId,
@@ -509,13 +516,14 @@ router.post("/cases", async (req, res): Promise<void> => {
     offenceDate: data.offenceDate.toISOString().slice(0, 10),
     responseDeadline: toDayString(d.responseDeadline),
     // Citation
-    ticketNumber:          d.ticketNumber          || null,
+    tickets,
+    ticketNumber:          firstTicket?.ticketNumber       ?? d.ticketNumber       ?? null,
     citationIssuingAgency: d.citationIssuingAgency || null,
     officerName:           d.officerName           || null,
     officerBadgeNumber:    d.officerBadgeNumber    || null,
     // Offence
-    statuteCode:         d.statuteCode         || null,
-    offenceDescription:  d.offenceDescription  || null,
+    statuteCode:         firstTicket?.statuteCode         ?? d.statuteCode         ?? null,
+    offenceDescription:  firstTicket?.offenceDescription  ?? d.offenceDescription  ?? null,
     offenceLocation:     d.offenceLocation     || null,
     speedAlleged:        d.speedAlleged        ?? null,
     speedLimit:          d.speedLimit          ?? null,
@@ -609,6 +617,11 @@ router.patch("/cases/:id", async (req, res): Promise<void> => {
   const keepDate = (newVal: any, existing: string | null) =>
     newVal === undefined ? existing : (newVal === null ? null : (newVal instanceof Date ? newVal.toISOString().slice(0, 10) : newVal));
 
+  // When the desk edits the ticket list, the list wins and the first row is
+  // mirrored into the single-ticket columns. Untouched lists stay untouched.
+  const tickets = data.tickets !== undefined ? normaliseTickets(data.tickets) : undefined;
+  const firstTicket = tickets?.[0];
+
   const updated = await CaseModel.findOneAndUpdate(
     { id: params.data.id, tenantId },
     {
@@ -618,13 +631,20 @@ router.patch("/cases/:id", async (req, res): Promise<void> => {
         offenceDate: data.offenceDate ? new Date(data.offenceDate).toISOString().slice(0, 10) : ex.offenceDate,
         responseDeadline: keepDate(data.responseDeadline, ex.responseDeadline),
         // Citation
-        ticketNumber:          keep(data.ticketNumber,          ex.ticketNumber),
+        ...(tickets ? { tickets } : {}),
+        ticketNumber: tickets
+          ? (firstTicket?.ticketNumber ?? null)
+          : keep(data.ticketNumber, ex.ticketNumber),
         citationIssuingAgency: keep(data.citationIssuingAgency, ex.citationIssuingAgency),
         officerName:           keep(data.officerName,           ex.officerName),
         officerBadgeNumber:    keep(data.officerBadgeNumber,    ex.officerBadgeNumber),
         // Offence
-        statuteCode:         keep(data.statuteCode,         ex.statuteCode),
-        offenceDescription:  keep(data.offenceDescription,  ex.offenceDescription),
+        statuteCode: tickets
+          ? (firstTicket?.statuteCode ?? null)
+          : keep(data.statuteCode, ex.statuteCode),
+        offenceDescription: tickets
+          ? (firstTicket?.offenceDescription ?? null)
+          : keep(data.offenceDescription, ex.offenceDescription),
         offenceLocation:     keep(data.offenceLocation,     ex.offenceLocation),
         speedAlleged:        keep(data.speedAlleged,        ex.speedAlleged),
         speedLimit:          keep(data.speedLimit,          ex.speedLimit),

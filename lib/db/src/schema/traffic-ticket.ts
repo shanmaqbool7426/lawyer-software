@@ -36,6 +36,24 @@ const caseSchema = new Schema(
     responseDeadline:   { type: String, default: null },   // deadline to respond / answer date
 
     // ── Citation / Ticket ────────────────────────────────────────────────────
+    // One matter can carry several tickets (a client handed three notices at
+    // one stop). They stay one case, with one fee and one invoice.
+    tickets: {
+      type: [
+        new Schema(
+          {
+            id:                 { type: String, default: uid },
+            ticketNumber:       { type: String, default: null },
+            statuteCode:        { type: String, default: null },
+            offenceDescription: { type: String, default: null },
+          },
+          { _id: false, versionKey: false },
+        ),
+      ],
+      default: [],
+    },
+    // First ticket mirrored here so search, imports and older screens keep
+    // working without knowing about the array.
     ticketNumber:        { type: String, default: null }, // aka citation number / infraction number
     citationIssuingAgency: { type: String, default: null }, // e.g. "Ontario Provincial Police", "NYPD", "Metropolitan Police"
     officerName:         { type: String, default: null },

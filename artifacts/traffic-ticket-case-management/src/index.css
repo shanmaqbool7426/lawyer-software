@@ -243,6 +243,14 @@
 .form-field.full { grid-column:1/-1; }
 .form-label { color:hsl(var(--foreground) / .72); font:700 10px var(--app-font-mono); text-transform:uppercase; letter-spacing:.06em; }
 .form-actions { display:flex; justify-content:flex-end; gap:9px; padding-top: 17px; margin-top: 5px; border-top:1px solid hsl(var(--border)); }
+/* One row per notice: the client's bundle of tickets stays one case. */
+.ticket-rows { display:grid; gap:9px; }
+.ticket-row { display:grid; grid-template-columns:minmax(120px,1.1fr) minmax(100px,.9fr) minmax(140px,1.6fr) auto; gap:9px; align-items:end; }
+.ticket-row-remove { min-height:38px; padding:0 10px; }
+@media (max-width: 720px) {
+  .ticket-row { grid-template-columns:1fr 1fr; }
+  .ticket-row > :nth-child(3) { grid-column:1 / -1; }
+}
 .detail-hero { display:flex; justify-content:space-between; align-items:flex-start; gap:18px; padding: 4px 0 28px; border-bottom:1px solid hsl(var(--border)); margin-bottom:22px; }
 .detail-id { color:hsl(var(--muted-foreground)); font:700 11px var(--app-font-mono); letter-spacing:.04em; margin-top:8px; }
 .detail-grid { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(280px,.65fr); gap:18px; }

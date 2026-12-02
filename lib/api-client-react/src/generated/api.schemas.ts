@@ -57,6 +57,16 @@ export interface ClientUpdate {
   leadSourceDetail?: string;
 }
 
+export interface CaseTicket {
+  id: string;
+  /** @nullable */
+  ticketNumber?: string | null;
+  /** @nullable */
+  statuteCode?: string | null;
+  /** @nullable */
+  offenceDescription?: string | null;
+}
+
 export interface Case {
   id: string;
   caseNumber: number;
@@ -64,6 +74,8 @@ export interface Case {
   clientName: string;
   /** @nullable */
   phone?: string | null;
+  /** One client, one case, one or more tickets. */
+  tickets?: CaseTicket[];
   /** @nullable */
   ticketNumber?: string | null;
   /** @nullable */
@@ -172,6 +184,7 @@ export interface CaseInput {
   clientId: string;
   intakeDate: string;
   offenceDate: string;
+  tickets?: CaseTicket[];
   ticketNumber?: string;
   statuteCode?: string;
   offenceDescription?: string;
@@ -227,6 +240,7 @@ export interface CaseInput {
 export interface CaseUpdate {
   intakeDate?: string;
   offenceDate?: string;
+  tickets?: CaseTicket[];
   ticketNumber?: string;
   statuteCode?: string;
   offenceDescription?: string;

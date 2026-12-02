@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { CaseModel, CounterModel, InvoiceModel, PaymentModel } from "@workspace/db";
-import { caseTotals } from "./traffic";
+import { caseTickets, caseTotals } from "./traffic";
 
 /** Date-only string (YYYY-MM-DD) in local time — invoice dates are calendar days. */
 function todayStr(): string {
@@ -90,7 +90,14 @@ export async function invoiceForCasePayment(
   const disbursements = Number(caseDoc.disbursements ?? 0);
   if (fee + disbursements <= 0) return null;
 
-  const label = caseDoc.ticketNumber ? `case #${caseDoc.caseNumber} (ticket ${caseDoc.ticketNumber})` : `case #${caseDoc.caseNumber}`;
+  // One case can hold several tickets. The invoice is for the matter, so name
+  // the count when there is more than one and the single ticket otherwise.
+  const caseTicketRows = caseTickets(caseDoc);
+  const label = caseTicketRows.length > 1
+    ? `case #${caseDoc.caseNumber} (${caseTicketRows.length} tickets)`
+    : caseTicketRows[0]?.ticketNumber
+      ? `case #${caseDoc.caseNumber} (ticket ${caseTicketRows[0].ticketNumber})`
+      : `case #${caseDoc.caseNumber}`;
   const lines = [
     {
       id: randomUUID(),

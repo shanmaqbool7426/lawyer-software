@@ -1202,6 +1202,14 @@ components:
         email: { type: string }
         leadSourceChannel: { type: string, minLength: 1 }
         leadSourceDetail: { type: string }
+    CaseTicket:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string }
+        ticketNumber: { type: ["string", "null"] }
+        statuteCode: { type: ["string", "null"] }
+        offenceDescription: { type: ["string", "null"] }
     Case:
       type: object
       required: [id, caseNumber, clientId, clientName, intakeDate, offenceDate, status, totalFee, amountReceived, balanceOwing, createdAt, updatedAt]
@@ -1211,6 +1219,10 @@ components:
         clientId: { type: string }
         clientName: { type: string }
         phone: { type: ["string", "null"] }
+        tickets:
+          type: array
+          description: Every ticket the client was handed in this one matter.
+          items: { $ref: "#/components/schemas/CaseTicket" }
         ticketNumber: { type: ["string", "null"] }
         statuteCode: { type: ["string", "null"] }
         offenceDescription: { type: ["string", "null"] }
@@ -1279,6 +1291,9 @@ components:
         clientId: { type: string }
         intakeDate: { type: string, format: date }
         offenceDate: { type: string, format: date }
+        tickets:
+          type: array
+          items: { $ref: "#/components/schemas/CaseTicket" }
         ticketNumber: { type: string }
         statuteCode: { type: string }
         offenceDescription: { type: string }
@@ -1335,6 +1350,9 @@ components:
       properties:
         intakeDate: { type: string, format: date }
         offenceDate: { type: string, format: date }
+        tickets:
+          type: array
+          items: { $ref: "#/components/schemas/CaseTicket" }
         ticketNumber: { type: ["string", "null"] }
         statuteCode: { type: ["string", "null"] }
         offenceDescription: { type: ["string", "null"] }
