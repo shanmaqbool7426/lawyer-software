@@ -1935,7 +1935,23 @@ function CaseDetailPage() {
               )}
             </div>
           )}
-          {!showPaymentForm && !lastPayment && <div className="muted" style={{ fontSize: 12, padding: '6px 0' }}>No payment recorded on this file yet.</div>}
+          {/* The card used to claim "no payment recorded" on every visit because
+              it only knew about a receipt taken in this session. Show the file's
+              actual receipts so the ledger on screen matches the one in reports. */}
+          {!showPaymentForm && !lastPayment && (item?.payments?.length ? (
+            <div data-testid="list-case-payments">
+              {item.payments.map((p) => (
+                <div key={p.id} data-testid={`row-payment-${p.receiptNumber || p.id}`} style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, fontSize: 12, borderTop: '1px solid hsl(var(--border))', padding: '7px 0', opacity: p.isVoided ? 0.55 : 1 }}>
+                  <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <strong>{p.receiptNumber || 'Receipt'}</strong>
+                    <span className="muted"> · {p.method || 'Other'} · {dateLabel(p.date ? new Date(p.date).toISOString().slice(0, 10) : null)}{p.receivedBy ? ` · ${p.receivedBy}` : ''}</span>
+                    {p.isVoided ? <span className="muted"> · voided</span> : null}
+                  </span>
+                  <span style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>{money(p.amount)}</span>
+                </div>
+              ))}
+            </div>
+          ) : <div className="muted" style={{ fontSize: 12, padding: '6px 0' }}>No payment recorded on this file yet.</div>)}
           {showPaymentForm && <div className="mini-form">
             <div className="form-field"><label className="form-label">Amount (CAD)</label><input className="field" type="number" min="0.01" data-testid="input-payment-amount" value={paymentForm.amount} onChange={(e) => setPaymentForm({ ...paymentForm, amount: e.target.value })} placeholder="250" /></div>
             <div className="form-grid" style={{ marginTop: 12 }}>
