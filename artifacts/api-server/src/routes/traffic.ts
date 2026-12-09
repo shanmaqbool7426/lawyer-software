@@ -297,9 +297,12 @@ router.get("/dashboard", async (req, res): Promise<void> => {
   const response = {
     activeCases: active.length,
     closedCases: closed.length,
-    totalFees: active.reduce((sum, item) => sum + Number(item.totalFee), 0),
-    totalCollected: active.reduce((sum, item) => sum + Number(item.amountReceived), 0),
-    outstandingBalance: active.reduce((sum, item) => sum + Number(item.balanceOwing), 0),
+    // Money follows the cash, not the status: a file counts as collected once
+    // the payment is recorded and as receivable while it is not, even if the
+    // status has already moved to Resolved/Closed (statuses are updated later).
+    totalFees: allCases.reduce((sum, item) => sum + Number(item.totalFee), 0),
+    totalCollected: allCases.reduce((sum, item) => sum + Number(item.amountReceived), 0),
+    outstandingBalance: allCases.reduce((sum, item) => sum + Number(item.balanceOwing), 0),
     dueFollowUps: due.length,
     attentionCases: due.sort((a, b) => (a.nextFollowUpDate ?? "").localeCompare(b.nextFollowUpDate ?? "")),
     recentPayments: recentPayments.map((p) => ({

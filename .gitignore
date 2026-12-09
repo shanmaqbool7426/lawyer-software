@@ -63,6 +63,10 @@ qa-shots/
 # Local MongoDB data directory (never commit the database or its journals)
 tmp-mongo/
 
+# Backups and parsed sheets for one-off imports (client names, phones, emails)
+artifacts/api-server/.tmp/
+scripts/data/
+
 # Runtime and install logs
 *.log
 npm-debug.log*
