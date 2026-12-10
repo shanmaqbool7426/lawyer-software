@@ -927,12 +927,71 @@
 .casefile-viewer-body iframe { width:100%; height:100%; border:0; border-radius:6px; background:#fff; }
 .casefile-viewer-none { color:#fff; font-size:13px; }
 .casefile-viewer-none a { color:#fff; text-decoration:underline; }
+.casefile-viewer-retry { border:0; background:none; padding:0; color:#fff; font:inherit; text-decoration:underline; cursor:pointer; }
+
+/* ── Paperwork: one upload for the whole bundle ───────────────────────── */
+.paper-picker { display:flex; flex-direction:column; gap:10px; margin-top:12px; padding:14px; border:1px dashed hsl(var(--input)); border-radius:10px; background:hsl(var(--card)); }
+.paper-picker-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.paper-picker-copy { min-width:0; flex:1; }
+.paper-picker-title { display:flex; align-items:center; gap:6px; font-size:12.5px; font-weight:700; }
+.paper-picker-hint { margin-top:3px; max-width:64ch; font-size:11px; line-height:1.45; color:hsl(var(--muted-foreground)); }
+.paper-picker-actions { display:flex; gap:6px; flex-shrink:0; }
+.paper-drop-empty { width:100%; min-height:66px; border:1px dashed hsl(var(--input)); border-radius:8px; background:hsl(var(--muted)/.35); color:hsl(var(--muted-foreground)); font:inherit; font-size:11.5px; cursor:pointer; }
+.paper-drop-empty:hover { border-color:hsl(var(--accent)/.6); color:hsl(var(--accent)); }
+.paper-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:8px; }
+.paper-item { position:relative; display:flex; align-items:flex-start; gap:9px; padding:8px; border:1px solid hsl(var(--border)); border-radius:8px; background:hsl(var(--card)); }
+.paper-thumb { flex:0 0 54px; width:54px; height:54px; padding:0; border:1px solid hsl(var(--border)); border-radius:6px; overflow:hidden; background:hsl(var(--muted)/.5); display:grid; place-items:center; cursor:zoom-in; }
+.paper-thumb img { width:100%; height:100%; object-fit:cover; }
+.paper-thumb-doc { display:flex; flex-direction:column; align-items:center; gap:2px; font-size:8px; font-weight:700; letter-spacing:.06em; color:hsl(var(--muted-foreground)); }
+.paper-item-meta { display:flex; flex-direction:column; gap:3px; flex:1; min-width:0; padding-right:18px; }
+.paper-item-name { font-size:11px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.paper-item-size { font-size:10px; color:hsl(var(--muted-foreground)); }
+.paper-item-type { min-height:28px; font-size:10.5px; }
+.paper-item-remove { position:absolute; top:6px; right:6px; }
+.paper-summary { display:flex; align-items:center; justify-content:space-between; gap:10px; font-size:11px; color:hsl(var(--muted-foreground)); }
+.paper-summary-add { display:inline-flex; align-items:center; gap:4px; border:0; background:none; padding:0; color:hsl(var(--accent)); font:inherit; font-weight:700; cursor:pointer; }
+.paper-summary-add:disabled { opacity:.6; cursor:progress; }
+
+/* The case page keeps one door for every page, then a gallery of what's on file. */
+.casefile-intake { display:flex; align-items:center; gap:12px; margin-top:12px; padding:13px 14px; border:1px dashed hsl(var(--input)); border-radius:10px; background:hsl(var(--accent)/.03); cursor:pointer; transition:border-color .15s, background .15s; }
+.casefile-intake:hover { border-color:hsl(var(--accent)/.55); }
+.casefile-intake-icon { flex-shrink:0; width:38px; height:38px; border-radius:9px; display:grid; place-items:center; background:hsl(var(--accent)/.1); color:hsl(var(--accent)); }
+.casefile-intake-copy { display:flex; flex-direction:column; gap:2px; flex:1; min-width:0; }
+.casefile-intake-copy strong { font-size:12.5px; }
+.casefile-intake-copy span { font-size:11px; line-height:1.4; color:hsl(var(--muted-foreground)); }
+.casefile-intake-actions { display:flex; gap:6px; flex-shrink:0; }
+.casefile-slot-btn { width:100%; font:inherit; color:inherit; text-align:left; cursor:pointer; }
+.casefile-slot-btn:hover { border-color:hsl(var(--accent)/.6); }
+.casefile-slot-cta { display:inline-flex; align-items:center; gap:4px; margin-top:auto; padding-top:2px; font-size:10.5px; font-weight:700; color:hsl(var(--accent)); }
+.casefile-gallery { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:10px; margin-top:14px; }
+.casefile-tile { display:flex; flex-direction:column; gap:6px; margin:0; padding:8px; border:1px solid hsl(var(--border)); border-radius:9px; background:hsl(var(--card)); }
+.casefile-tile-open { position:relative; display:block; width:100%; aspect-ratio:4 / 3; padding:0; border:1px solid hsl(var(--border)); border-radius:7px; overflow:hidden; background:hsl(var(--muted)/.4); cursor:zoom-in; }
+.casefile-thumb { width:100%; height:100%; display:grid; place-items:center; color:hsl(var(--muted-foreground)); }
+.casefile-thumb img { display:block; width:100%; height:100%; object-fit:cover; }
+.casefile-thumb-doc { display:flex; flex-direction:column; align-items:center; gap:3px; font-size:9px; font-weight:700; letter-spacing:.06em; }
+.casefile-tile-tag { position:absolute; left:5px; bottom:5px; max-width:calc(100% - 10px); padding:2px 6px; border-radius:999px; background:hsl(222 40% 8% / .72); color:#fff; font-size:9px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.casefile-tile-meta { display:flex; flex-direction:column; gap:1px; min-width:0; }
+.casefile-tile-name { font-size:11px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.casefile-tile-sub { font-size:10px; color:hsl(var(--muted-foreground)); }
+.casefile-tile-actions { display:flex; gap:4px; }
+.casefile-tile-actions .button { flex:1; min-height:26px; padding:0 6px; justify-content:center; }
+.casefile-viewer-step { flex-shrink:0; width:30px; height:30px; border:1px solid hsl(0 0% 100% / .25); border-radius:7px; background:hsl(0 0% 100% / .1); color:#fff; display:grid; place-items:center; cursor:pointer; }
+.casefile-viewer-step:hover { background:hsl(0 0% 100% / .2); }
+.casefile-viewer-refile { width:auto; max-width:190px; min-height:30px; font-size:11px; }
+.casefile-viewer-link { color:#fff; border-color:hsl(0 0% 100% / .25); }
 @media (max-width: 640px) {
   .casefile-grid { grid-template-columns:1fr 1fr; }
   .casefile .doc-row { flex-wrap:wrap; }
   .casefile .doc-meta { flex-basis:calc(100% - 46px); }
   .casefile-refile { flex:1; max-width:none; }
   .casefile-viewer { padding:8px; }
+  .casefile-intake { flex-wrap:wrap; }
+  .casefile-intake-copy { flex-basis:100%; order:3; }
+  .casefile-gallery { grid-template-columns:repeat(auto-fill, minmax(118px, 1fr)); }
+  .casefile-viewer-link { display:none; }
+  .paper-grid { grid-template-columns:1fr; }
+  .paper-picker-actions { flex:1; }
+  .paper-picker-actions .button-primary { flex:1; justify-content:center; }
 }
 @media (max-width: 380px) {
   .casefile-grid, .attach-grid { grid-template-columns:1fr; }
