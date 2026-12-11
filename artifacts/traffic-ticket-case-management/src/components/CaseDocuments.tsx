@@ -12,6 +12,7 @@ import type { DocumentCategory, DocumentSummary } from '@workspace/api-client-re
 import { CASE_FILE, CATEGORY_LABEL, neededCategories } from '@/lib/caseFile';
 import { formatBytes, prepareChecked } from '@/lib/upload';
 import { readDocumentDataUrl, uploadDocument } from '@/lib/docTransfer';
+import { PdfPages } from '@/components/PdfPages';
 
 type CaseFacts = Parameters<typeof neededCategories>[0];
 
@@ -454,9 +455,11 @@ export function CaseDocuments({ caseId, facts }: { caseId: string; facts: CaseFa
             >
               {CASE_FILE.map((option) => <option key={option.key} value={option.key}>{option.label}</option>)}
             </select>
-            <a className="button button-ghost casefile-viewer-link" href={viewerData?.url} target="_blank" rel="noopener noreferrer">Open in new tab</a>
-            <button type="button" className="button button-ghost casefile-viewer-link" data-testid="button-viewer-download" onClick={() => void download(current)}>Download</button>
-            <button type="button" className="button button-danger casefile-viewer-link" aria-label={`Remove ${current.name}`} onClick={() => discard(current)}><Trash2 size={13} /></button>
+            {viewerData && (
+              <a className="button casefile-viewer-link" href={viewerData.url} target="_blank" rel="noopener noreferrer">Open in new tab</a>
+            )}
+            <button type="button" className="button casefile-viewer-link" data-testid="button-viewer-download" onClick={() => void download(current)}><Download size={13} /> Download</button>
+            <button type="button" className="button casefile-viewer-link casefile-viewer-remove" aria-label={`Remove ${current.name}`} onClick={() => discard(current)}><Trash2 size={13} /></button>
             <button type="button" className="casefile-viewer-step" aria-label="Next document" title="Next (→)" onClick={() => stepViewer(1)}><ChevronRight size={15} /></button>
             <button type="button" className="casefile-viewer-step" aria-label="Close" onClick={closeViewer}><X size={15} /></button>
           </div>
@@ -468,7 +471,7 @@ export function CaseDocuments({ caseId, facts }: { caseId: string; facts: CaseFa
                 : viewerData.type.startsWith('image/') && !viewerBroken
                   ? <img src={viewerData.url} alt={viewerData.name} onError={() => setViewerBroken(true)} />
                   : viewerData.type === 'application/pdf' && !viewerBroken
-                    ? <iframe src={viewerData.url} title={viewerData.name} onError={() => setViewerBroken(true)} />
+                    ? <PdfPages src={viewerData.url} />
                     : <div className="casefile-viewer-none">No preview for this file type. <a href={viewerData.url} download={viewerData.name}>Download it</a>.</div>}
           </div>
         </div>,
