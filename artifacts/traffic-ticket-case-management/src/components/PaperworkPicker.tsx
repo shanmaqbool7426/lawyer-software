@@ -4,6 +4,7 @@ import { Camera, ChevronLeft, ChevronRight, FileText, Loader2, Paperclip, Trash2
 import type { DocumentCategory } from '@workspace/api-client-react';
 import { CASE_FILE } from '@/lib/caseFile';
 import { formatBytes, prepareChecked, type PreparedFile } from '@/lib/upload';
+import { PdfPages } from '@/components/PdfPages';
 
 /**
  * One page of paperwork waiting on the new case, with the type the office
@@ -204,7 +205,7 @@ export function PaperworkPicker({ files, busy, setFiles }: {
             {preview.file.type.startsWith('image/') && !viewerBroken
               ? <img src={viewing.url} alt={preview.file.name} onError={() => setViewerBroken(true)} />
               : preview.file.type === 'application/pdf' && !viewerBroken
-                ? <iframe src={viewing.url} title={preview.file.name} onError={() => setViewerBroken(true)} />
+                ? <PdfPages src={viewing.url} />
                 : <div className="casefile-viewer-none">No preview for this file type.</div>}
           </div>
         </div>,

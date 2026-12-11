@@ -922,9 +922,14 @@
 .casefile-viewer { position:fixed; inset:0; z-index:80; background:hsl(222 40% 8% / .9); display:flex; flex-direction:column; padding:16px; }
 .casefile-viewer-bar { display:flex; align-items:center; gap:8px; max-width:1100px; width:100%; margin:0 auto 10px; color:#fff; font-size:12px; font-weight:700; }
 .casefile-viewer-bar span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.casefile-viewer-body { flex:1; min-height:0; max-width:1100px; width:100%; margin:0 auto; display:grid; place-items:center; }
+.casefile-viewer-body { flex:1; min-height:0; max-width:1100px; width:100%; margin:0 auto; display:flex; align-items:center; justify-content:center; }
 .casefile-viewer-body img { max-width:100%; max-height:100%; object-fit:contain; border-radius:6px; background:#fff; }
 .casefile-viewer-body iframe { width:100%; height:100%; border:0; border-radius:6px; background:#fff; }
+/* Pages drawn by pdf.js: a scrolling column of white sheets. */
+.pdf-pages { position:relative; width:100%; height:100%; overflow:auto; display:flex; flex-direction:column; align-items:center; gap:10px; padding:2px 2px 14px; }
+.pdf-page { display:block; flex-shrink:0; max-width:100%; height:auto; border-radius:4px; background:#fff; box-shadow:0 1px 8px hsl(222 40% 4% / .45); }
+.pdf-loading { position:absolute; inset:0; display:grid; place-items:center; color:#fff; }
+.pdf-rest { margin:0 0 6px; color:hsl(0 0% 100% / .7); font-size:11.5px; }
 .casefile-viewer-none { color:#fff; font-size:13px; }
 .casefile-viewer-none a { color:#fff; text-decoration:underline; }
 .casefile-viewer-retry { border:0; background:none; padding:0; color:#fff; font:inherit; text-decoration:underline; cursor:pointer; }
@@ -978,7 +983,12 @@
 .casefile-viewer-step { flex-shrink:0; width:30px; height:30px; border:1px solid hsl(0 0% 100% / .25); border-radius:7px; background:hsl(0 0% 100% / .1); color:#fff; display:grid; place-items:center; cursor:pointer; }
 .casefile-viewer-step:hover { background:hsl(0 0% 100% / .2); }
 .casefile-viewer-refile { width:auto; max-width:190px; min-height:30px; font-size:11px; }
-.casefile-viewer-link { color:#fff; border-color:hsl(0 0% 100% / .25); }
+/* The bar sits on the dark overlay, so its controls are dark-glass too — a
+   white .button here renders as a blank white box with white text. */
+.casefile-viewer-link { min-height:30px; padding:0 10px; border-color:hsl(0 0% 100% / .25); background:hsl(0 0% 100% / .1); color:#fff; flex-shrink:0; }
+.casefile-viewer-link:hover { border-color:hsl(0 0% 100% / .4); background:hsl(0 0% 100% / .2); color:#fff; }
+.casefile-viewer-remove { border-color:hsl(0 72% 60% / .45); background:hsl(0 72% 50% / .16); color:hsl(0 90% 78%); }
+.casefile-viewer-remove:hover { border-color:hsl(0 72% 65% / .7); background:hsl(0 72% 50% / .28); color:hsl(0 90% 85%); }
 @media (max-width: 640px) {
   .casefile-grid { grid-template-columns:1fr 1fr; }
   .casefile .doc-row { flex-wrap:wrap; }
