@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  AlertCircle, Camera, Check, ChevronLeft, ChevronRight, Download, Eye, FileText, Image as ImageIcon, Loader2, Paperclip, Plus, Trash2, Upload, X,
+  AlertCircle, Camera, Check, ChevronLeft, ChevronRight, Download, Eye, FileText, Image as ImageIcon, Loader2, Paperclip, Trash2, Upload, X,
 } from 'lucide-react';
 import {
   getGetCaseQueryKey, getListCaseDocumentsQueryKey, getListCasesQueryKey,
@@ -108,7 +108,6 @@ export function CaseDocuments({ caseId, facts }: { caseId: string; facts: CaseFa
   const remove = useDeleteDocument();
 
   const [queue, setQueue] = useState<QueueItem[]>([]);
-  const [showAll, setShowAll] = useState(false);
   const [dragOver, setDragOver] = useState<DocumentCategory | 'any' | null>(null);
   const [viewing, setViewing] = useState<number | null>(null);
   const [viewerData, setViewerData] = useState<{ name: string; type: string; url: string } | null>(null);
@@ -140,8 +139,7 @@ export function CaseDocuments({ caseId, facts }: { caseId: string; facts: CaseFa
   const needed = neededCategories(facts);
   const missing = needed.filter((key) => !byCategory.has(key));
   // Slots on screen: what the matter needs, plus whatever already holds paper.
-  const shown = CASE_FILE.filter((entry) => showAll || needed.includes(entry.key) || byCategory.has(entry.key));
-  const hidden = CASE_FILE.filter((entry) => !shown.includes(entry));
+  const shown = CASE_FILE.filter((entry) => needed.includes(entry.key) || byCategory.has(entry.key));
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: getListCaseDocumentsQueryKey(caseId) });
@@ -383,18 +381,6 @@ export function CaseDocuments({ caseId, facts }: { caseId: string; facts: CaseFa
           );
         })}
       </div>
-
-      {hidden.length > 0 && (
-        <div className="casefile-more">
-          <span className="muted">Other papers:</span>
-          {hidden.map((entry) => (
-            <button key={entry.key} type="button" className="casefile-chip" data-testid={`button-add-${entry.key}`} title={entry.hint} onClick={() => openPicker(entry.key)}>
-              <Plus size={11} /> {entry.label}
-            </button>
-          ))}
-          <button type="button" className="casefile-chip casefile-chip-plain" data-testid="button-show-all-slots" onClick={() => setShowAll(true)}>Show all</button>
-        </div>
-      )}
 
       {queue.length > 0 && (
         <div className="casefile-queue" data-testid="list-upload-queue">

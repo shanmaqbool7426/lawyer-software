@@ -128,6 +128,7 @@ import { DOCUMENT_CATEGORY_LABELS, documentCategoryOf, guessDocumentCategory } f
 import { isEmailConfigured, portalLinkEmailHtml, sendEmail, signatureRequestEmailHtml } from "../lib/email";
 import { mirrorCourtDate, removeCourtMirror, refreshCourtMirrorForCase, removeCourtMirrorsForCase } from "../lib/courtSchedule";
 import { buildSignedRetainerPdf } from "../lib/retainerPdf";
+import { fillRetainerTemplate, normalizeRetainerFields, type RetainerTemplateMeta } from "../lib/retainerTemplate";
 import { invoiceForCasePayment, reconcileCaseInvoice } from "../lib/caseInvoice";
 import { logger } from "../lib/logger";
 
@@ -1977,11 +1978,14 @@ type SignatureDocSummary = {
   category?: string | null;
   uploadedAt: Date;
   dataUrl?: string;
+  meta?: RetainerTemplateMeta | null;
 };
+
+const DOC_SIGN_FIELDS = `${DOC_SUMMARY_FIELDS} dataUrl meta`;
 
 async function retainerDocumentFor(tenantId: string, caseId: string, withData = false) {
   const docs = await DocumentModel.find({ tenantId, caseId })
-    .select(withData ? `${DOC_SUMMARY_FIELDS} dataUrl` : DOC_SUMMARY_FIELDS)
+    .select(withData ? DOC_SIGN_FIELDS : DOC_SUMMARY_FIELDS)
     .sort({ uploadedAt: -1 })
     .lean<SignatureDocSummary[]>();
   return docs.find((doc) => documentCategoryOf(doc) === "retainer") ?? null;
@@ -1993,12 +1997,88 @@ async function documentForSignatureRequest(
 ) {
   if (request.documentId) {
     const doc = await DocumentModel.findOne({ id: request.documentId, tenantId: request.tenantId })
-      .select(withData ? `${DOC_SUMMARY_FIELDS} dataUrl` : DOC_SUMMARY_FIELDS)
+      .select(withData ? DOC_SIGN_FIELDS : DOC_SUMMARY_FIELDS)
       .lean<SignatureDocSummary>();
     if (doc) return doc;
   }
   return retainerDocumentFor(request.tenantId, request.caseId, withData);
 }
+
+// Preparing the firm's retainer agreement from a case: the office checks the
+// fields (pre-filled from the file, editable for anything the file lacks),
+// signs as the authorized paralegal, and the filled page is filed under
+// Retainer ready to be sent for the client's signature.
+router.post("/cases/:id/retainer", async (req, res): Promise<void> => {
+  const tenantId = tenantOf(res);
+  const caseId = String(req.params.id ?? "");
+  const caseItem = await CaseModel.findOne({ id: caseId, tenantId, isDeleted: { $ne: true } }).lean();
+  if (!caseItem) {
+    res.status(404).json({ error: "Case not found" });
+    return;
+  }
+  const client = await ClientModel.findOne({ id: caseItem.clientId, tenantId }).lean();
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const rawFields = (body.fields && typeof body.fields === "object" ? body.fields : body) as Partial<Record<string, unknown>>;
+  const fields = normalizeRetainerFields({
+    ...rawFields,
+    clientName: typeof rawFields.clientName === "string" && rawFields.clientName.trim() ? rawFields.clientName : client?.fullName || "",
+    paralegalName:
+      typeof rawFields.paralegalName === "string" && rawFields.paralegalName.trim()
+        ? rawFields.paralegalName
+        : memberName(res),
+  });
+  if (!fields.clientName) {
+    res.status(400).json({ error: "The client's name is required for the retainer." });
+    return;
+  }
+  let lawyerSignatureDataUrl: string | null = null;
+  if (body.lawyerSignatureDataUrl != null && body.lawyerSignatureDataUrl !== "") {
+    if (typeof body.lawyerSignatureDataUrl !== "string" || !DATA_URL_RE.test(body.lawyerSignatureDataUrl)) {
+      res.status(400).json({ error: "The paralegal signature did not arrive intact. Sign again." });
+      return;
+    }
+    if (body.lawyerSignatureDataUrl.length > 2_000_000) {
+      res.status(413).json({ error: "Signature image is too large" });
+      return;
+    }
+    lawyerSignatureDataUrl = body.lawyerSignatureDataUrl;
+  }
+  let pdf: Uint8Array;
+  try {
+    pdf = await fillRetainerTemplate({ fields, lawyerSignatureDataUrl });
+  } catch (error) {
+    logger.error({ err: error, caseId }, "could not build the retainer from the template");
+    res.status(500).json({ error: "The retainer PDF could not be generated. Try again." });
+    return;
+  }
+  const author = memberName(res);
+  const name = `Retainer agreement — ${fields.clientName}.pdf`.slice(0, 200);
+  const meta: RetainerTemplateMeta = {
+    kind: "retainer-template",
+    fields,
+    lawyerSignatureDataUrl,
+    createdAt: new Date().toISOString(),
+  };
+  const doc = await DocumentModel.create({
+    id: randomUUID(),
+    tenantId,
+    caseId: caseItem.id,
+    name,
+    type: "application/pdf",
+    size: pdf.byteLength,
+    dataUrl: `data:application/pdf;base64,${Buffer.from(pdf).toString("base64")}`,
+    category: "retainer",
+    uploadedBy: author,
+    meta,
+  });
+  await addNote(
+    tenantId,
+    caseItem.id,
+    `Retainer agreement prepared from template${fields.paralegalName ? ` — signed by ${fields.paralegalName}` : ""}. Client signature requested next.`,
+    author,
+  );
+  res.status(201).json(plainDocument(doc.toObject() as any));
+});
 
 router.get("/cases/:id/signature-requests", async (req, res): Promise<void> => {
   const tenantId = tenantOf(res);
@@ -2663,6 +2743,20 @@ publicRouter.post("/sign/:token", async (req, res): Promise<void> => {
     let sourceBytes: Uint8Array | null = null;
     if (sourceDoc?.dataUrl?.includes(",")) {
       sourceBytes = Buffer.from(sourceDoc.dataUrl.slice(sourceDoc.dataUrl.indexOf(",") + 1), "base64");
+    }
+    // A retainer prepared from the firm's template carries its filled fields
+    // and the paralegal's signature. Rebuild that same page with the client's
+    // signature on the "SIGNATURE OF THE CLIENT" line before certifying it.
+    if (sourceDoc?.meta?.kind === "retainer-template" && sourceDoc.meta.fields) {
+      try {
+        sourceBytes = await fillRetainerTemplate({
+          fields: sourceDoc.meta.fields,
+          lawyerSignatureDataUrl: sourceDoc.meta.lawyerSignatureDataUrl ?? null,
+          clientSignatureDataUrl: parsed.data.signatureData,
+        });
+      } catch (error) {
+        logger.error({ err: error, requestId: request.id }, "could not stamp the client signature on the retainer template");
+      }
     }
     const signedAtLabel = `${new Intl.DateTimeFormat("en-CA", {
       timeZone: FIRM_TZ,

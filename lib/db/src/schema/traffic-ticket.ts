@@ -212,6 +212,10 @@ const documentSchema = new Schema(
     category: { type: String, default: null },
     uploadedBy: { type: String, default: null },
     uploadedAt: { type: Date, default: () => new Date() },
+    // Extra facts about a generated paper (e.g. the retainer template's filled
+    // fields and the paralegal's signature, so the client's signing page can
+    // rebuild the same page with their signature in place).
+    meta: { type: Schema.Types.Mixed, default: null },
   },
   { versionKey: false },
 );

@@ -1206,6 +1206,7 @@ function NewCase() {
 function CaseDetailPage() {
   const { id = '' } = useParams<{ id: string }>();
   const [, setLocation] = useLocation();
+  const { status: authStatus } = useAuthState();
   const detail = useGetCase(id, { query: { queryKey: getGetCaseQueryKey(id), staleTime: 10000 } });
   const update = useUpdateCase();
   const remove = useDeleteCase();
@@ -1422,9 +1423,9 @@ function CaseDetailPage() {
   };
   // A retainer is 90% boilerplate. Filling it from the file means the office
   // edits a fee line instead of retyping the whole agreement for every client.
-  const useRetainerTemplate = () => {
+  const retainerTerms = () => {
     const fee = item?.totalFee ? { total: money(item.totalFee), retainer: item.retainerAmount ? money(item.retainerAmount) : '' } : null;
-    const terms = [
+    return [
       `I retain this office to act for me on the ticket described on this file (case #${item?.caseNumber ?? ''}${item?.ticketNumber ? `, ticket ${item.ticketNumber}` : ''}).`,
       fee
         ? `Fee: ${fee.total}${fee.retainer ? `, with ${fee.retainer} payable on signing and the balance within 30 days` : ', payable within 30 days'}.`
@@ -1432,12 +1433,101 @@ function CaseDetailPage() {
       'Court costs, disbursements and any attendance outside this scope are extra and will be quoted before they are incurred.',
       'I understand that no particular outcome is guaranteed, that I must tell the office at once if my contact details change, and that I may end this retainer in writing at any time.',
     ].filter(Boolean).join('\n\n');
-    // The retainer uploaded to the file is the paper the client signs; the
-    // typed terms sit under it as the short explanation.
-    setSigForm({ title: 'Retainer agreement', documentId: retainerDoc()?.id ?? '', agreementText: terms });
+  };
+  // The firm's retainer PDF (retainer-source-updated.pdf): every blank starts
+  // from this file, stays editable for what the file does not hold, and the
+  // paralegal signs it here before it goes out for the client's signature.
+  const buildRetainerDefaults = () => {
+    const fee = Number(item?.totalFee ?? 0);
+    const hst = Math.round(fee * 0.13 * 100) / 100;
+    const now = new Date();
+    const charge = [item?.statuteCode, item?.offenceDescription].filter(Boolean).join(' — ');
+    const details = [
+      `Case #${item?.caseNumber ?? ''}`,
+      item?.ticketNumber ? `Ticket ${item.ticketNumber}` : '',
+      charge,
+      item?.courtLocation ?? '',
+    ].filter(Boolean).join(' · ');
+    return {
+      clientName: item?.clientName ?? '',
+      matterType: 'traffic' as 'traffic' | 'immigration' | 'other',
+      details,
+      legalFee: fee ? fee.toFixed(2) : '',
+      hst: fee ? hst.toFixed(2) : '',
+      total: fee ? (Math.round((fee + hst) * 100) / 100).toFixed(2) : '',
+      datedAt: 'Etobicoke',
+      day: String(now.getDate()),
+      month: now.toLocaleString('en-CA', { month: 'long' }),
+      year: String(now.getFullYear()),
+      paralegalName: authStatus?.user?.name || 'Mukhtar Ahmad',
+    };
+  };
+  const [showRetainer, setShowRetainer] = useState(false);
+  const [retainerFields, setRetainerFields] = useState(() => buildRetainerDefaults());
+  const [lawyerSignature, setLawyerSignature] = useState<string | null>(null);
+  const [retainerPadKey, setRetainerPadKey] = useState(0);
+  const [retainerBusy, setRetainerBusy] = useState(false);
+  const [retainerError, setRetainerError] = useState('');
+  const retainerAmount = (value: string) => Math.max(0, Number(String(value).replace(/[^0-9.]/g, '')) || 0);
+  // Editing the fee or HST keeps the total in step; the total can still be typed over.
+  const setRetainerFee = (value: string) => {
+    const fee = retainerAmount(value);
+    const hst = Math.round(fee * 0.13 * 100) / 100;
+    setRetainerFields((current) => ({
+      ...current,
+      legalFee: value,
+      hst: value ? hst.toFixed(2) : '',
+      total: value ? (Math.round((fee + hst) * 100) / 100).toFixed(2) : '',
+    }));
+  };
+  const setRetainerHst = (value: string) => {
+    const fee = retainerAmount(retainerFields.legalFee);
+    const hst = retainerAmount(value);
+    setRetainerFields((current) => ({
+      ...current,
+      hst: value,
+      total: current.legalFee || value ? (Math.round((fee + hst) * 100) / 100).toFixed(2) : '',
+    }));
+  };
+  const useRetainerTemplate = () => {
+    setRetainerFields(buildRetainerDefaults());
+    setLawyerSignature(null);
+    setRetainerPadKey((key) => key + 1);
+    setRetainerError('');
+    setShowRetainer(true);
     setShowSigForm(true);
-    setSigNotice((current) => ({ ...current, __template: 'Terms filled from this file — check the fee line, then create the link.' }));
+    setSigForm((current) => ({
+      title: current.title.trim() || 'Retainer agreement',
+      documentId: current.documentId,
+      agreementText: current.agreementText.trim() || retainerTerms(),
+    }));
+    setSigNotice((current) => ({ ...current, __template: 'Fields filled from this file — check them, sign as the authorized paralegal, then generate the PDF.' }));
     setTimeout(() => sigFormRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60);
+  };
+  const generateRetainerPdf = async () => {
+    if (!retainerFields.clientName.trim()) return;
+    setRetainerBusy(true);
+    setRetainerError('');
+    try {
+      const res = await fetch(`${basePath}/api/cases/${id}/retainer`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ fields: retainerFields, lawyerSignatureDataUrl: lawyerSignature }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error((data as { error?: string }).error || 'The retainer PDF could not be generated.');
+      await queryClient.invalidateQueries({ queryKey: getListCaseDocumentsQueryKey(id) });
+      setSigForm((current) => ({ ...current, title: current.title.trim() || 'Retainer agreement', documentId: (data as { id?: string }).id || '' }));
+      setSigNotice((current) => ({
+        ...current,
+        __template: `${(data as { name?: string }).name || 'Retainer agreement'} generated${lawyerSignature ? ' with your signature' : ''} and attached below — create the signing link to send it to the client.`,
+      }));
+    } catch (err) {
+      setRetainerError(err instanceof Error ? err.message : 'The retainer PDF could not be generated.');
+    } finally {
+      setRetainerBusy(false);
+    }
   };
   // Opening the form with nothing chosen attaches the retainer already on the
   // case, so the signing page shows the file rather than a bare paragraph.
@@ -1793,6 +1883,68 @@ function CaseDetailPage() {
               <textarea className="textarea" data-testid="input-sign-agreement" style={{ minHeight: 96 }} value={sigForm.agreementText} onChange={(e) => setSigForm({ ...sigForm, agreementText: e.target.value })} placeholder="I, the client, retain Docketline to represent me on this matter…" />
             </div>
           </div>
+          {showRetainer && <div data-testid="section-retainer-builder" style={{ marginTop: 12, borderTop: '1px solid hsl(var(--border))', paddingTop: 12 }}>
+            <div className="section-kicker" style={{ marginBottom: 8 }}>Retainer PDF — fields start from this file and stay editable; sign as the authorized paralegal before generating.</div>
+            <div className="form-grid">
+              <div className="form-field">
+                <label className="form-label">Client name</label>
+                <input className="field" data-testid="input-retainer-client" value={retainerFields.clientName} onChange={(e) => setRetainerFields({ ...retainerFields, clientName: e.target.value })} />
+              </div>
+              <div className="form-field">
+                <label className="form-label">Matter type</label>
+                <select className="select" data-testid="select-retainer-matter-type" value={retainerFields.matterType} onChange={(e) => setRetainerFields({ ...retainerFields, matterType: e.target.value as typeof retainerFields.matterType })}>
+                  <option value="traffic">Traffic Ticket Matter</option>
+                  <option value="immigration">Immigration</option>
+                  <option value="other">Other</option>
+                </select>
+              </div>
+              <div className="form-field full">
+                <label className="form-label">Details</label>
+                <input className="field" data-testid="input-retainer-details" value={retainerFields.details} onChange={(e) => setRetainerFields({ ...retainerFields, details: e.target.value })} placeholder="Case #, ticket, charge, court" />
+              </div>
+              <div className="form-field">
+                <label className="form-label">Legal fee ($)</label>
+                <input className="field" type="number" min="0" step="0.01" data-testid="input-retainer-fee" value={retainerFields.legalFee} onChange={(e) => setRetainerFee(e.target.value)} />
+              </div>
+              <div className="form-field">
+                <label className="form-label">HST ($) <span className="muted">13%</span></label>
+                <input className="field" type="number" min="0" step="0.01" data-testid="input-retainer-hst" value={retainerFields.hst} onChange={(e) => setRetainerHst(e.target.value)} />
+              </div>
+              <div className="form-field">
+                <label className="form-label">Total ($)</label>
+                <input className="field" type="number" min="0" step="0.01" data-testid="input-retainer-total" value={retainerFields.total} onChange={(e) => setRetainerFields({ ...retainerFields, total: e.target.value })} />
+              </div>
+              <div className="form-field">
+                <label className="form-label">Dated at</label>
+                <input className="field" data-testid="input-retainer-dated-at" value={retainerFields.datedAt} onChange={(e) => setRetainerFields({ ...retainerFields, datedAt: e.target.value })} placeholder="Etobicoke" />
+              </div>
+              <div className="form-field">
+                <label className="form-label">Day</label>
+                <input className="field" data-testid="input-retainer-day" value={retainerFields.day} onChange={(e) => setRetainerFields({ ...retainerFields, day: e.target.value })} />
+              </div>
+              <div className="form-field">
+                <label className="form-label">Month</label>
+                <input className="field" data-testid="input-retainer-month" value={retainerFields.month} onChange={(e) => setRetainerFields({ ...retainerFields, month: e.target.value })} />
+              </div>
+              <div className="form-field">
+                <label className="form-label">Year</label>
+                <input className="field" data-testid="input-retainer-year" value={retainerFields.year} onChange={(e) => setRetainerFields({ ...retainerFields, year: e.target.value })} />
+              </div>
+              <div className="form-field full">
+                <label className="form-label">Authorized paralegal</label>
+                <input className="field" data-testid="input-retainer-paralegal" value={retainerFields.paralegalName} onChange={(e) => setRetainerFields({ ...retainerFields, paralegalName: e.target.value })} placeholder="Mukhtar Ahmad" />
+              </div>
+              <div className="form-field full">
+                <label className="form-label">Signature of the authorized paralegal <span className="muted">(stamped on the retainer)</span></label>
+                <SignaturePad key={retainerPadKey} onChange={setLawyerSignature} />
+              </div>
+            </div>
+            {retainerError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }}>{retainerError}</div>}
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10, alignItems: 'center' }}>
+              <button className="button button-primary" data-testid="button-generate-retainer" disabled={retainerBusy || !retainerFields.clientName.trim()} onClick={generateRetainerPdf} style={{ marginTop: 0 }}>{retainerBusy ? <Loader2 className="animate-spin" size={15} /> : <FileText size={15} />} Generate retainer PDF</button>
+              <span className="muted" style={{ fontSize: 11 }}>The client's signature is stamped on the “Signature of the client” line when they sign the link.</span>
+            </div>
+          </div>}
           {sigNotice.__template && <div className="sig-notice" data-testid="notice-retainer-template" style={{ marginTop: 10 }}>{sigNotice.__template}</div>}
           <label className="check-row" data-testid="label-sign-email-on-create" style={{ marginTop: 10 }}>
             <input type="checkbox" data-testid="checkbox-sign-email-on-create" checked={sigEmailOnCreate} onChange={(e) => setSigEmailOnCreate(e.target.checked)} />
