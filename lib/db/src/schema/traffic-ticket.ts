@@ -186,6 +186,12 @@ const courtDateSchema = new Schema(
     tenantId: { type: String, required: true, index: true },
     caseId: { type: String, required: true, index: true },
     date: { type: String, required: true },
+    // The appearance is called for a courthouse, a room and a time — all three
+    // are printed on the notice and all three move between appearances, so they
+    // live on the date rather than on the case.
+    time: { type: String, default: null }, // "HH:mm" on the firm's clock
+    court: { type: String, default: null }, // e.g. "Toronto North — 1000 Finch Ave W"
+    roomNumber: { type: String, default: null }, // e.g. "102", "Courtroom B"
     outcome: { type: String, default: null },
     notes: { type: String, default: null },
   },

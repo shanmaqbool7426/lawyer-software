@@ -44,6 +44,7 @@ export const GetDashboardResponse = zod.object({
   "clientId": zod.string(),
   "clientName": zod.string(),
   "phone": zod.string().nullish(),
+  "email": zod.string().nullish(),
   "tickets": zod.array(zod.object({
     "id": zod.string(),
     "ticketNumber": zod.string().nullish(),
@@ -124,6 +125,9 @@ export const GetDashboardResponse = zod.object({
   "caseNumber": zod.number(),
   "clientName": zod.string(),
   "date": zod.coerce.date(),
+  "time": zod.string().nullish(),
+  "court": zod.string().nullish(),
+  "roomNumber": zod.string().nullish(),
   "outcome": zod.string().nullish()
 }))
 })
@@ -411,6 +415,7 @@ export const ListCasesResponse = zod.object({
   "clientId": zod.string(),
   "clientName": zod.string(),
   "phone": zod.string().nullish(),
+  "email": zod.string().nullish(),
   "tickets": zod.array(zod.object({
     "id": zod.string(),
     "ticketNumber": zod.string().nullish(),
@@ -556,6 +561,7 @@ export const CreateCaseResponse = zod.object({
   "clientId": zod.string(),
   "clientName": zod.string(),
   "phone": zod.string().nullish(),
+  "email": zod.string().nullish(),
   "tickets": zod.array(zod.object({
     "id": zod.string(),
     "ticketNumber": zod.string().nullish(),
@@ -635,6 +641,7 @@ export const GetCaseResponse = zod.object({
   "clientId": zod.string(),
   "clientName": zod.string(),
   "phone": zod.string().nullish(),
+  "email": zod.string().nullish(),
   "tickets": zod.array(zod.object({
     "id": zod.string(),
     "ticketNumber": zod.string().nullish(),
@@ -709,6 +716,9 @@ export const GetCaseResponse = zod.object({
   "courtDates": zod.array(zod.object({
   "id": zod.string(),
   "date": zod.coerce.date(),
+  "time": zod.string().nullish(),
+  "court": zod.string().nullish(),
+  "roomNumber": zod.string().nullish(),
   "outcome": zod.string().nullish(),
   "notes": zod.string().nullish()
 })),
@@ -809,6 +819,7 @@ export const UpdateCaseResponse = zod.object({
   "clientId": zod.string(),
   "clientName": zod.string(),
   "phone": zod.string().nullish(),
+  "email": zod.string().nullish(),
   "tickets": zod.array(zod.object({
     "id": zod.string(),
     "ticketNumber": zod.string().nullish(),
@@ -988,6 +999,9 @@ export const CreateCourtDateParams = zod.object({
 
 export const CreateCourtDateBody = zod.object({
   "date": zod.coerce.date(),
+  "time": zod.string().optional(),
+  "court": zod.string().optional(),
+  "roomNumber": zod.string().optional(),
   "outcome": zod.string().optional(),
   "notes": zod.string().optional()
 })
@@ -995,6 +1009,9 @@ export const CreateCourtDateBody = zod.object({
 export const CreateCourtDateResponse = zod.object({
   "id": zod.string(),
   "date": zod.coerce.date(),
+  "time": zod.string().nullish(),
+  "court": zod.string().nullish(),
+  "roomNumber": zod.string().nullish(),
   "outcome": zod.string().nullish(),
   "notes": zod.string().nullish()
 })
@@ -1407,6 +1424,9 @@ export const GetPortalViewResponse = zod.object({
   "suspensionDays": zod.number().nullish(),
   "courtDates": zod.array(zod.object({
   "date": zod.coerce.date(),
+  "time": zod.string().nullish(),
+  "court": zod.string().nullish(),
+  "roomNumber": zod.string().nullish(),
   "outcome": zod.string().nullish()
 })),
   "payments": zod.array(zod.object({
@@ -1553,6 +1573,7 @@ export const GetReportsSummaryResponse = zod.object({
   "clientId": zod.string(),
   "clientName": zod.string(),
   "phone": zod.string().nullish(),
+  "email": zod.string().nullish(),
   "tickets": zod.array(zod.object({
     "id": zod.string(),
     "ticketNumber": zod.string().nullish(),

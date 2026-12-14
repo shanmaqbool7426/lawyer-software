@@ -6,12 +6,14 @@ import {
   CourtDateModel,
 } from "@workspace/db";
 import { pushAppointment, removeAppointmentEvent } from "./googleCalendar";
+import { firmInstant } from "./firmTime";
 
 /**
  * Court dates live on the case (CourtDate rows), but a lawyer plans the week
- * from one schedule. Every court date is therefore projected into an all-day
+ * from one schedule. Every court date is therefore projected into an
  * appointment row, which is what the calendar grid, the KPIs and the Google
- * sync all read.
+ * sync all read. A date that carries a time becomes a timed block; one without
+ * stays all-day.
  *
  * The mirror is one-way: the court date is the source of truth, the
  * appointment is the projection. An edit made in Google Calendar can change
@@ -28,15 +30,22 @@ function dayAfter(date: string) {
   return d;
 }
 
+// An appearance is called for roughly half an hour; an hour keeps it legible
+// on a day grid without swallowing the next matter.
+const APPEARANCE_MINUTES = 60;
+
 function mirrorTitle(caseNumber?: number | null, clientName?: string | null) {
   const file = caseNumber ? `#${caseNumber}` : "file";
   return clientName ? `Court — ${clientName} (${file})` : `Court — Case ${file}`;
 }
 
-function mirrorLocation(caseItem: any) {
-  if (!caseItem) return null;
-  const room = caseItem.courtRoomNumber ? `Room ${caseItem.courtRoomNumber}` : "";
-  return [caseItem.courtLocation, room].filter(Boolean).join(" · ") || null;
+// The court and room printed on this date win over the case's own venue, which
+// is often the courthouse the matter was opened at rather than where it is now
+// being heard.
+function mirrorLocation(caseItem: any, courtDate: any = {}) {
+  const court = courtDate.court || caseItem?.courtLocation || null;
+  const room = courtDate.roomNumber || caseItem?.courtRoomNumber || null;
+  return [court, room ? `Room ${room}` : null].filter(Boolean).join(" · ") || null;
 }
 
 function mirrorNotes(courtDate: any) {
@@ -76,6 +85,7 @@ export async function mirrorCourtDate(
         .lean()
     : null;
 
+  const calledFor = courtDate.time ? firmInstant(courtDate.date, courtDate.time) : null;
   const patch: Record<string, unknown> = {
     tenantId,
     courtDateId: courtDate.id,
@@ -83,10 +93,10 @@ export async function mirrorCourtDate(
     caseId: courtDate.caseId,
     title: mirrorTitle(caseItem?.caseNumber, client?.fullName),
     type: "Court Appearance",
-    allDay: true,
-    startAt: dayStart(courtDate.date),
-    endAt: dayAfter(courtDate.date),
-    location: mirrorLocation(caseItem),
+    allDay: !calledFor,
+    startAt: calledFor ?? dayStart(courtDate.date),
+    endAt: calledFor ? new Date(calledFor.getTime() + APPEARANCE_MINUTES * 60_000) : dayAfter(courtDate.date),
+    location: mirrorLocation(caseItem, courtDate),
     notes: mirrorNotes(courtDate),
     // A court date is a fixed commitment, not a tentative booking: out of the
     // "awaiting confirmation" bucket, but always visible on the day.

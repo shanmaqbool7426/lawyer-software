@@ -44,6 +44,12 @@ export function firmDayStart(day: string): Date {
 /** UTC midnight of that date — where an all-day row lives. */
 export const utcDayStart = (day: string) => new Date(`${day}T00:00:00.000Z`);
 
+/** The instant the office clock reads HH:mm on that date. */
+export function firmInstant(day: string, time: string): Date {
+  const [h, mi] = time.split(":").map(Number);
+  return new Date(firmDayStart(day).getTime() + ((h || 0) * 60 + (mi || 0)) * 60_000);
+}
+
 /** YYYY-MM-DD shifted by whole days. */
 export function addDays(day: string, n: number): string {
   const d = utcDayStart(day);

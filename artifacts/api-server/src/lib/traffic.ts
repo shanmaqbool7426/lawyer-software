@@ -260,6 +260,7 @@ export function toCase(row: CaseRow, payments: PaymentRow[] = []) {
     clientId:     row.clientId,
     clientName:   row.clientName,
     phone:        row.phone,
+    email:        row.email ?? null,
     // Citation / Ticket — the list, plus the first one mirrored into the
     // single-ticket fields every older screen and report still reads.
     tickets,
@@ -458,6 +459,9 @@ export async function getCaseDetail(tenantId: string, id: string) {
     courtDates: courtDates.map((courtDate) => ({
       id: courtDate.id,
       date: courtDate.date,
+      time: courtDate.time ?? null,
+      court: courtDate.court ?? null,
+      roomNumber: courtDate.roomNumber ?? null,
       outcome: courtDate.outcome,
       notes: courtDate.notes ?? null,
     })),

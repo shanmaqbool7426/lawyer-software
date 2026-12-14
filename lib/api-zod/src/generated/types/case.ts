@@ -15,6 +15,8 @@ export interface Case {
   /** @nullable */
   phone?: string | null;
   /** @nullable */
+  email?: string | null;
+  /** @nullable */
   ticketNumber?: string | null;
   /** @nullable */
   statuteCode?: string | null;

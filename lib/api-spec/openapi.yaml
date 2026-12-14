@@ -1219,6 +1219,7 @@ components:
         clientId: { type: string }
         clientName: { type: string }
         phone: { type: ["string", "null"] }
+        email: { type: ["string", "null"] }
         tickets:
           type: array
           description: Every ticket the client was handed in this one matter.
@@ -1465,6 +1466,10 @@ components:
       properties:
         id: { type: string }
         date: { type: string, format: date }
+        time: { type: ["string", "null"], description: 'Called-for time, HH:mm on the office clock.' }
+        court: { type: ["string", "null"], description: Courthouse this appearance is called at.
+        }
+        roomNumber: { type: ["string", "null"] }
         outcome: { type: ["string", "null"] }
         notes: { type: ["string", "null"] }
     CourtDateInput:
@@ -1472,6 +1477,9 @@ components:
       required: [date]
       properties:
         date: { type: string, format: date }
+        time: { type: string, pattern: "^[0-2][0-9]:[0-5][0-9]$" }
+        court: { type: string }
+        roomNumber: { type: string }
         outcome: { type: string }
         notes: { type: string }
     DocumentCategory:
@@ -1706,6 +1714,9 @@ components:
       required: [date]
       properties:
         date: { type: string, format: date }
+        time: { type: ["string", "null"] }
+        court: { type: ["string", "null"] }
+        roomNumber: { type: ["string", "null"] }
         outcome: { type: ["string", "null"] }
     PortalPayment:
       type: object

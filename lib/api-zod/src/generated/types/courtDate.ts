@@ -10,6 +10,12 @@ export interface CourtDate {
   id: string;
   date: Date;
   /** @nullable */
+  time?: string | null;
+  /** @nullable */
+  court?: string | null;
+  /** @nullable */
+  roomNumber?: string | null;
+  /** @nullable */
   outcome?: string | null;
   /** @nullable */
   notes?: string | null;

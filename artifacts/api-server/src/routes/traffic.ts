@@ -123,7 +123,7 @@ import {
   toCase,
 } from "../lib/traffic";
 import { randomToken } from "../lib/tenancy";
-import { firmDay, FIRM_TZ, utcDayStart } from "../lib/firmTime";
+import { firmDay, firmInstant, FIRM_TZ, utcDayStart } from "../lib/firmTime";
 import { DOCUMENT_CATEGORY_LABELS, documentCategoryOf, guessDocumentCategory } from "../lib/documents";
 import { isEmailConfigured, portalLinkEmailHtml, sendEmail, signatureRequestEmailHtml } from "../lib/email";
 import { mirrorCourtDate, removeCourtMirror, refreshCourtMirrorForCase, removeCourtMirrorsForCase } from "../lib/courtSchedule";
@@ -1030,6 +1030,9 @@ router.post("/cases/:id/court-dates", async (req, res): Promise<void> => {
     tenantId,
     caseId: params.data.id,
     date: data.date.toISOString().slice(0, 10),
+    time: data.time || null,
+    court: data.court || null,
+    roomNumber: data.roomNumber || null,
     outcome: data.outcome || null,
     notes: data.notes || null,
   });
@@ -1041,6 +1044,9 @@ router.post("/cases/:id/court-dates", async (req, res): Promise<void> => {
     CreateCourtDateResponse.parse({
       id: courtDate.id,
       date: courtDate.date,
+      time: courtDate.time,
+      court: courtDate.court,
+      roomNumber: courtDate.roomNumber,
       outcome: courtDate.outcome,
       notes: courtDate.notes,
     }),
@@ -2312,14 +2318,17 @@ publicRouter.get("/portal/:token", async (req, res): Promise<void> => {
       .filter((courtDate) => courtDate.date >= firmsToday && caseById.has(courtDate.caseId))
       .map((courtDate) => {
         const caseItem = caseById.get(courtDate.caseId)!;
+        // A date with a time is called for that time on the office clock, so the
+        // client's diary can put it beside their other appointments.
+        const startAt = courtDate.time ? firmInstant(courtDate.date, courtDate.time) : null;
         return {
           id: `court-${courtDate.id}`,
           kind: "court" as const,
           date: courtDate.date,
-          startAt: null as Date | null,
+          startAt,
           title: caseItem.hearingType ?? "Court appearance",
           type: "Court Appearance",
-          location: caseItem.courtLocation ?? null,
+          location: [courtDate.court ?? caseItem.courtLocation, courtDate.roomNumber ?? caseItem.courtRoomNumber].filter(Boolean).map((part, index) => (index === 1 ? `Room ${part}` : part)).join(" · ") || null,
           caseId: courtDate.caseId,
           caseNumber: caseItem.caseNumber,
         };
@@ -2431,7 +2440,13 @@ publicRouter.get("/portal/:token", async (req, res): Promise<void> => {
           suspensionDays: caseItem.suspensionDays ?? null,
           courtDates: courtDates
             .filter((courtDate) => courtDate.caseId === caseItem.id)
-            .map((courtDate) => ({ date: courtDate.date, outcome: courtDate.outcome ?? null })),
+            .map((courtDate) => ({
+              date: courtDate.date,
+              time: courtDate.time ?? null,
+              court: courtDate.court ?? null,
+              roomNumber: courtDate.roomNumber ?? null,
+              outcome: courtDate.outcome ?? null,
+            })),
           updates: clientNotes
             .filter((note) => note.caseId === caseItem.id)
             .map((note) => ({ text: note.text, author: note.author ?? null, createdAt: note.createdAt })),

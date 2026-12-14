@@ -74,6 +74,8 @@ export interface Case {
   clientName: string;
   /** @nullable */
   phone?: string | null;
+  /** @nullable */
+  email?: string | null;
   /** One client, one case, one or more tickets. */
   tickets?: CaseTicket[];
   /** @nullable */
@@ -360,6 +362,12 @@ export interface CourtDate {
   id: string;
   date: string;
   /** @nullable */
+  time?: string | null;
+  /** @nullable */
+  court?: string | null;
+  /** @nullable */
+  roomNumber?: string | null;
+  /** @nullable */
   outcome?: string | null;
   /** @nullable */
   notes?: string | null;
@@ -367,6 +375,9 @@ export interface CourtDate {
 
 export interface CourtDateInput {
   date: string;
+  time?: string;
+  court?: string;
+  roomNumber?: string;
   outcome?: string;
   notes?: string;
 }
@@ -707,6 +718,12 @@ export interface PortalLink {
 
 export interface PortalCourtDate {
   date: string;
+  /** @nullable */
+  time?: string | null;
+  /** @nullable */
+  court?: string | null;
+  /** @nullable */
+  roomNumber?: string | null;
   /** @nullable */
   outcome?: string | null;
 }
