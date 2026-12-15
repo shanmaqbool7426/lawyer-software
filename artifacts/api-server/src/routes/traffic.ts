@@ -340,7 +340,9 @@ router.get("/clients", async (req, res): Promise<void> => {
   const limit = Math.min(100, Math.max(1, Math.floor(parsed.data.limit ?? 20)));
   const total = await ClientModel.countDocuments(query);
   const clients = await ClientModel.find(query)
-    .sort({ fullName: 1 })
+    // Clients are listed most recently added first; the name breaks ties for
+    // rows created in the same import batch.
+    .sort({ createdAt: -1, fullName: 1 })
     .skip((page - 1) * limit)
     .limit(limit)
     .lean();
