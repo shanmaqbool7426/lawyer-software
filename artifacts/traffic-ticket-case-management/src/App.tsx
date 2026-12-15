@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
@@ -10,16 +11,17 @@ import {
   Upload, UserRound, Users, UsersRound, X, ReceiptText, Wallet, CalendarDays, ShieldAlert, Gavel, RefreshCw, MessageCircle,
 } from 'lucide-react';
 import { InvoicesPage, NewInvoicePage, EditInvoicePage, InvoiceDetailPage } from '@/pages/invoices';
-import { ExpensesPage, CaseExpensesPanel } from '@/pages/expenses';
+import { ExpensesPage } from '@/pages/expenses';
 import { AppointmentsPage, UpcomingAppointmentsPanel, CaseAppointmentsPanel } from '@/pages/appointments';
 import { ConflictCheckerPage, InlineClientConflictWarning, InlineCaseConflictWarning, InlineIncidentWarning } from '@/pages/conflict-checker';
 import { TeamPage } from '@/pages/team';
 import { AuthProvider, useAuthState } from '@/lib/auth';
 import { AccountPage, ForgotPasswordPage, ResetPasswordPage, SignInPage, SignUpPage } from '@/pages/auth';
 import { CaseDocuments } from '@/components/CaseDocuments';
+import { PdfPages } from '@/components/PdfPages';
 import { PaperworkPicker, type PaperDraft } from '@/components/PaperworkPicker';
 import { formatBytes, prepareChecked } from '@/lib/upload';
-import { readPortalDocumentDataUrl, uploadDocument } from '@/lib/docTransfer';
+import { readDocumentDataUrl, readPortalDocumentDataUrl, uploadDocument } from '@/lib/docTransfer';
 import { CATEGORY_LABEL, missingCategories } from '@/lib/caseFile';
 import {
   AreaChart, Area, BarChart, Bar, Cell, PieChart, Pie, Tooltip, ResponsiveContainer, XAxis, YAxis, CartesianGrid, Legend,
@@ -27,14 +29,14 @@ import {
 import {
   getGetCaseQueryKey, getGetClientQueryKey, getGetDashboardQueryKey, getGetNotificationsQueryKey,
   getGetReportsAnalyticsQueryKey, getGetReportCollectionsQueryKey, getGetReportsSummaryQueryKey, getListCasesQueryKey, getListCaseDocumentsQueryKey, getListClientsQueryKey,
-  getListSignatureRequestsQueryKey, getListTrustEntriesQueryKey, getExportReportQueryKey, getListInvoicesQueryKey,
+  getListSignatureRequestsQueryKey, getExportReportQueryKey, getListInvoicesQueryKey,
   getGetSignatureRecordQueryKey, getPortalView, getSignatureDocument, getSignatureRequest, signSignatureRequest,
   useCommitImport, useCreateCase, useCreateClient, useCreateCourtDate, useCreateDocument, useCreateNote,
-  useCreatePayment, useCreatePortalLink, useCreateSignatureRequest, useCreateTrustEntry,
+  useCreatePayment, useCreatePortalLink, useCreateSignatureRequest,
   useDeleteCase, useDeleteCaseNote, useDeleteClient, useDeleteCourtDate, useDeleteSignatureRequest,
-  useDeleteTrustEntry, useExportReport, useGetCalendarFeed, useGetCase, useGetClient, useGetDashboard, useGetMe,
+  useExportReport, useGetCalendarFeed, useGetCase, useGetClient, useGetDashboard, useGetMe,
   useGetNotifications, useGetReportsAnalytics, useGetReportCollections, useGetReportsSummary, useHealthCheck, useListCases, useListCaseDocuments, useListClients,
-  useListSignatureRequests, useListTrustEntries, usePreviewImport, useRegenerateCalendarFeed,
+  useListSignatureRequests, usePreviewImport, useRegenerateCalendarFeed,
   useRevokePortalLink, useRecordClientConflictCheck, useSendPortalEmail, useRefundCasePayment, useUpdateCase, useUpdateCaseNote, useUpdateClient, useVoidCasePayment,
   useGetSignatureRecord, useSendSignatureRequest,
 } from '@workspace/api-client-react';
@@ -1295,9 +1297,11 @@ function CaseDetailPage() {
   const uploadDoc = useCreateDocument();
   const docsQuery = useListCaseDocuments(id, { query: { queryKey: getListCaseDocumentsQueryKey(id), staleTime: 10000 } });
   const docs = docsQuery.data?.data || [];
-  // The file a retainer request carries: the newest retainer uploaded to this
-  // case (signed copies are filed under the same category afterwards).
-  const retainerDoc = () => docs.find((doc) => doc.category === 'retainer');
+  // The firm retainer template is the default attachment for every new signature
+  // request. Signed copies are proof of a past signing, never a document to send
+  // out again, so they are skipped both here and in the picker.
+  const isSignedCopy = (doc: { name: string; category?: string | null }) => doc.category === 'retainer' && / — signed /i.test(doc.name);
+  const retainerTemplateDoc = () => docs.find((doc) => doc.category === 'retainer' && !isSignedCopy(doc));
 
   // Court confirmation: once a matter is Confirmed the paper that proves it
   // belongs on the file — one tap here, and it shows up in the client portal.
@@ -1326,29 +1330,42 @@ function CaseDetailPage() {
     }
   };
 
-  // Trust ledger + signature requests
-  const trustQuery = useListTrustEntries(id, { query: { queryKey: getListTrustEntriesQueryKey(id) } });
-  const trustCreate = useCreateTrustEntry();
-  const trustDelete = useDeleteTrustEntry();
-  const [trustForm, setTrustForm] = useState({ type: 'deposit', amount: '', date: localToday(), note: '' });
-  const trustEntries = trustQuery.data?.data ?? [];
-  const addTrustEntry = () => {
-    if (!trustForm.amount) return;
-    trustCreate.mutate(
-      { id, data: { type: trustForm.type as 'deposit' | 'withdrawal' | 'transfer', amount: Number(trustForm.amount), date: trustForm.date, note: trustForm.note || undefined } },
-      {
-        onSuccess: () => {
-          queryClient.invalidateQueries({ queryKey: getListTrustEntriesQueryKey(id) });
-          setTrustForm((current) => ({ ...current, amount: '', note: '' }));
-          setShowTrustForm(false);
-        },
-      },
-    );
+  // Client portal — the same private link the client record hands out, right
+  // on the file the office is working.
+  const clientId = item?.clientId ?? '';
+  const clientQuery = useGetClient(clientId, { query: { queryKey: getGetClientQueryKey(clientId), enabled: !!clientId, staleTime: 15000 } });
+  const issuePortal = useCreatePortalLink();
+  const revokePortal = useRevokePortalLink();
+  const emailPortal = useSendPortalEmail();
+  const [copiedPortal, setCopiedPortal] = useState(false);
+  const [emailFeedback, setEmailFeedback] = useState('');
+  const portalUrl = clientQuery.data?.portalToken ? `${window.location.origin}${basePath}/portal/${clientQuery.data.portalToken}` : '';
+  const refreshClient = () => queryClient.invalidateQueries({ queryKey: getGetClientQueryKey(clientId) });
+  const copyPortalLink = async () => {
+    if (!portalUrl) return;
+    setCopiedPortal(await copyText(portalUrl));
+    setTimeout(() => setCopiedPortal(false), 1800);
   };
-  const deleteTrustEntry = (entryId: string) => {
-    trustDelete.mutate({ id, entryId }, { onSuccess: () => queryClient.invalidateQueries({ queryKey: getListTrustEntriesQueryKey(id) }) });
+  const emailPortalLink = () => {
+    const fallback = clientQuery.data?.email || item?.email || '';
+    const address = window.prompt('Send the portal link to:', fallback);
+    if (address === null) return;
+    const trimmed = address.trim();
+    if (!trimmed) {
+      setEmailFeedback('No email address given — add one to the client record or copy the link instead.');
+      return;
+    }
+    emailPortal.mutate({ id: clientId, data: { email: trimmed } }, {
+      onSuccess: (result) => {
+        refreshClient();
+        setEmailFeedback(result.emailed
+          ? `Portal link emailed to ${result.to ?? trimmed}.`
+          : `Email service not configured on the server — the link is ready to copy below (intended for ${result.to ?? trimmed}).`);
+      },
+    });
   };
 
+  // Signature requests
   const sigQuery = useListSignatureRequests(id, { query: { queryKey: getListSignatureRequestsQueryKey(id) } });
   const sigCreate = useCreateSignatureRequest();
   const sigDelete = useDeleteSignatureRequest();
@@ -1366,7 +1383,6 @@ function CaseDetailPage() {
   const [showCourtForm, setShowCourtForm] = useState(false);
   const [showPaymentForm, setShowPaymentForm] = useState(false);
   const [showNoteForm, setShowNoteForm] = useState(false);
-  const [showTrustForm, setShowTrustForm] = useState(false);
   const [showSigForm, setShowSigForm] = useState(false);
   const signatureRequests = sigQuery.data?.data ?? [];
   const recordQuery = useGetSignatureRecord(id, openRecordId, {
@@ -1468,6 +1484,126 @@ function CaseDetailPage() {
   const [retainerPadKey, setRetainerPadKey] = useState(0);
   const [retainerBusy, setRetainerBusy] = useState(false);
   const [retainerError, setRetainerError] = useState('');
+  // Signatures the office saved once; picking one stamps it on the retainer.
+  type SavedSignature = { id: string; name: string; dataUrl: string };
+  const [savedSignatures, setSavedSignatures] = useState<SavedSignature[]>([]);
+  const [selectedSignatureId, setSelectedSignatureId] = useState('');
+  const [savingSignature, setSavingSignature] = useState(false);
+  const [signatureNotice, setSignatureNotice] = useState('');
+  const [signatureName, setSignatureName] = useState('');
+  const loadSavedSignatures = async () => {
+    try {
+      const res = await fetch(`${basePath}/api/signatures`, { credentials: 'same-origin', headers: { accept: 'application/json' } });
+      if (!res.ok) return;
+      const data = (await res.json().catch(() => ({}))) as { data?: SavedSignature[] };
+      setSavedSignatures(Array.isArray(data.data) ? data.data : []);
+    } catch {
+      // Saved signatures are a convenience; drawing on the pad still works.
+    }
+  };
+  const pickSavedSignature = (sig: SavedSignature) => {
+    setSelectedSignatureId(sig.id);
+    setLawyerSignature(sig.dataUrl);
+    setRetainerPadKey((key) => key + 1);
+    setSignatureNotice(`Using saved signature — ${sig.name}.`);
+  };
+  const onDrawSignature = (dataUrl: string | null) => {
+    setLawyerSignature(dataUrl);
+    if (dataUrl) setSelectedSignatureId('');
+  };
+  const saveSignature = async () => {
+    if (!lawyerSignature) return;
+    const fallback = authStatus?.user?.name || retainerFields.paralegalName || 'Paralegal';
+    const name = (signatureName.trim() || fallback).slice(0, 80);
+    if (!name) return;
+    setSavingSignature(true);
+    setSignatureNotice('');
+    try {
+      const res = await fetch(`${basePath}/api/signatures`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ name, dataUrl: lawyerSignature }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error((data as { error?: string }).error || 'The signature could not be saved.');
+      const saved = data as SavedSignature;
+      setSavedSignatures((current) => [saved, ...current.filter((sig) => sig.id !== saved.id)]);
+      setSelectedSignatureId(saved.id);
+      setSignatureNotice(`Saved — next time just pick “${saved.name}”.`);
+    } catch (err) {
+      setSignatureNotice(err instanceof Error ? err.message : 'The signature could not be saved.');
+    } finally {
+      setSavingSignature(false);
+    }
+  };
+  const deleteSavedSignature = async (sig: SavedSignature) => {
+    const res = await fetch(`${basePath}/api/signatures/${sig.id}`, { method: 'DELETE', credentials: 'same-origin' }).catch(() => null);
+    if (!res || !res.ok) return;
+    setSavedSignatures((current) => current.filter((item) => item.id !== sig.id));
+    if (selectedSignatureId === sig.id) setSelectedSignatureId('');
+  };
+  // Retainer viewer: the paper is shown in a dialog before (or after) it is
+  // sent, so the office never has to leave the case to check what the client
+  // will read.
+  const [retainerView, setRetainerView] = useState<{ name: string; type: string; url: string } | null>(null);
+  const [retainerViewOpen, setRetainerViewOpen] = useState(false);
+  const [retainerViewLoading, setRetainerViewLoading] = useState(false);
+  const [retainerViewError, setRetainerViewError] = useState('');
+  const [retainerViewBroken, setRetainerViewBroken] = useState(false);
+  const retainerViewUrl = useRef('');
+  const closeRetainerView = () => {
+    if (retainerViewUrl.current) URL.revokeObjectURL(retainerViewUrl.current);
+    retainerViewUrl.current = '';
+    setRetainerViewOpen(false);
+    setRetainerView(null);
+    setRetainerViewLoading(false);
+    setRetainerViewBroken(false);
+  };
+  const viewRetainerDoc = async (doc: { id: string; name: string; type?: string | null; size?: number | null }) => {
+    setRetainerViewError('');
+    setRetainerViewBroken(false);
+    setRetainerViewLoading(true);
+    setRetainerViewOpen(true);
+    if (retainerViewUrl.current) {
+      URL.revokeObjectURL(retainerViewUrl.current);
+      retainerViewUrl.current = '';
+    }
+    setRetainerView(null);
+    try {
+      const dataUrl = await readDocumentDataUrl(id, doc);
+      const blob = await (await fetch(dataUrl)).blob();
+      const url = URL.createObjectURL(blob);
+      retainerViewUrl.current = url;
+      setRetainerView({ name: doc.name, type: doc.type || 'application/pdf', url });
+    } catch {
+      setRetainerViewError(`Could not open ${doc.name}.`);
+    } finally {
+      setRetainerViewLoading(false);
+    }
+  };
+  useEffect(() => {
+    if (!retainerViewOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeRetainerView();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [retainerViewOpen]);
+  useEffect(() => () => {
+    if (retainerViewUrl.current) URL.revokeObjectURL(retainerViewUrl.current);
+  }, []);
+  // Matches a signature request to the document on file it points at, even
+  // for older rows that only carry the name. A signed request opens its filed
+  // signed copy (same title, "— signed DATE.pdf") rather than the blank template.
+  const docForRequest = (request: { title?: string | null; status?: string | null; documentId?: string | null; documentName?: string | null }) => {
+    if (request.status === 'signed' && request.title) {
+      const signed = docs.find((doc) => doc.category === 'retainer' && doc.name.startsWith(`${request.title} — signed `));
+      if (signed) return signed;
+    }
+    return docs.find((doc) => doc.id === request.documentId) ?? docs.find((doc) => doc.name === request.documentName);
+  };
+  const attachedRetainerDoc = docs.find((doc) => doc.id === sigForm.documentId);
   const retainerAmount = (value: string) => Math.max(0, Number(String(value).replace(/[^0-9.]/g, '')) || 0);
   // Editing the fee or HST keeps the total in step; the total can still be typed over.
   const setRetainerFee = (value: string) => {
@@ -1492,10 +1628,14 @@ function CaseDetailPage() {
   const useRetainerTemplate = () => {
     setRetainerFields(buildRetainerDefaults());
     setLawyerSignature(null);
+    setSelectedSignatureId('');
+    setSignatureNotice('');
+    setSignatureName(authStatus?.user?.name || 'Mukhtar Ahmad');
     setRetainerPadKey((key) => key + 1);
     setRetainerError('');
     setShowRetainer(true);
     setShowSigForm(true);
+    void loadSavedSignatures();
     setSigForm((current) => ({
       title: current.title.trim() || 'Retainer agreement',
       documentId: current.documentId,
@@ -1529,13 +1669,19 @@ function CaseDetailPage() {
       setRetainerBusy(false);
     }
   };
-  // Opening the form with nothing chosen attaches the retainer already on the
-  // case, so the signing page shows the file rather than a bare paragraph.
+  // Opening the form attaches the firm retainer template by default — nobody
+  // has to pick it. If the current pick is a signed copy, swap it for the
+  // template so the client is never asked to sign an already-signed page.
   useEffect(() => {
     if (!showSigForm) return;
-    const retainer = retainerDoc();
-    if (!retainer) return;
-    setSigForm((current) => (current.documentId ? current : { ...current, documentId: retainer.id }));
+    const templateDoc = retainerTemplateDoc();
+    setSigForm((current) => {
+      if (current.documentId) {
+        const picked = docs.find((doc) => doc.id === current.documentId);
+        if (!picked || !isSignedCopy(picked)) return current;
+      }
+      return { ...current, documentId: templateDoc?.id ?? '' };
+    });
   }, [showSigForm, docs]);
   // The sheet stays mounted (hidden on screen) so a reprint is one click and
   // the print dialog never opens twice for the same click.
@@ -1641,6 +1787,59 @@ function CaseDetailPage() {
     ['Closed date', item.closedDate ? dateLabel(item.closedDate) : ''],
   ] as [string, string][]).filter(([, value]) => value);
   const nextAppearance = courtDates.find((entry) => (daysUntil(entry.date) ?? -1) >= 0);
+  // Plain-language "what to do next" for this file, with a tap to the right card.
+  const jumpTo = (key: string, after?: () => void) => {
+    after?.();
+    setTimeout(() => document.getElementById(key)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
+  };
+  const missingDocs = missingCategories(item, docs.map((doc) => doc.category));
+  const pendingSignature = signatureRequests.find((request) => request.status === 'pending');
+  const hasSignedRetainer = signatureRequests.some((request) => request.status === 'signed');
+  const nextSteps: { key: string; title: string; copy: string; action: string; run: () => void }[] = [];
+  if (missingDocs.length) {
+    nextSteps.push({
+      key: 'docs',
+      title: `Upload ${missingDocs.map((key) => CATEGORY_LABEL[key]).join(' · ')}`,
+      copy: 'Still needed before this file is complete.',
+      action: 'Open case file',
+      run: () => jumpTo('case-documents'),
+    });
+  }
+  if (pendingSignature) {
+    nextSteps.push({
+      key: 'retainer-pending',
+      title: `Waiting on the client to sign — ${pendingSignature.title}`,
+      copy: 'Email the signing link again, or copy it to send yourself.',
+      action: 'Open signatures',
+      run: () => jumpTo('case-signatures'),
+    });
+  } else if (!hasSignedRetainer) {
+    nextSteps.push({
+      key: 'retainer',
+      title: 'Prepare and send the retainer',
+      copy: 'Fill the firm template, sign it as the authorized paralegal, then send the link to the client.',
+      action: 'Open retainer',
+      run: () => jumpTo('case-signatures', useRetainerTemplate),
+    });
+  }
+  if (item.balanceOwing > 0) {
+    nextSteps.push({
+      key: 'balance',
+      title: `${money(item.balanceOwing)} still owing`,
+      copy: 'Record a payment when the client pays — the receipt and invoice update themselves.',
+      action: 'Record payment',
+      run: () => jumpTo('case-payments', () => setShowPaymentForm(true)),
+    });
+  }
+  if (!nextAppearance) {
+    nextSteps.push({
+      key: 'court',
+      title: 'No upcoming court date',
+      copy: 'Add the next appearance so it shows on the calendar and dashboard.',
+      action: 'Add court date',
+      run: () => jumpTo('case-court-dates', () => setShowCourtForm(true)),
+    });
+  }
   return <><div className="detail-hero"><div><Link href="/cases" className="muted" data-testid="link-back-cases" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, textDecoration: 'none', fontSize: 11 }}><ArrowLeft size={13} /> Case register</Link><div className="eyebrow" style={{ marginTop: 20 }}>Case file</div><h1 className="page-title">{item.clientName}</h1><div className="detail-id">CASE #{item.caseNumber} <span style={{ opacity: .45 }}>·</span> {ticketSummary}</div><div className="detail-contact" style={{ display: 'flex', flexWrap: 'wrap', gap: 14, fontSize: 12, marginTop: 8 }}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Phone size={12} className="muted" />{item.phone ? <a href={`tel:${item.phone}`} data-testid="link-case-phone" style={{ color: 'hsl(var(--accent))', textDecoration: 'none', fontWeight: 700 }}>{item.phone}</a> : <span className="muted" data-testid="text-case-phone-empty">—</span>}</span><span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Mail size={12} className="muted" />{item.email ? <a href={`mailto:${item.email}`} data-testid="link-case-email" style={{ color: 'hsl(var(--accent))', textDecoration: 'none', fontWeight: 700 }}>{item.email}</a> : <span className="muted" data-testid="text-case-email-empty">—</span>}</span></div></div><div className="button-row" style={{ display: 'flex', gap: 8 }}>{item.priority && item.priority !== 'Normal' ? <span className="pill pill-default">{item.priority} priority</span> : null}<StatusPill status={item.status} /><button className="button button-ghost" data-testid="button-edit-case" onClick={() => editing ? setEditing(false) : startEdit()}>{editing ? <X size={15} /> : <NotebookPen size={15} />} {editing ? 'Cancel edit' : 'Edit record'}</button><button className="button button-danger" data-testid="button-delete-case" onClick={deleteThis} disabled={remove.isPending}><Trash2 size={14} /></button></div></div>
     {(item.totalOwed > 0 || item.amountReceived > 0 || item.creditBalance > 0) && <div className="money-band"><div className="money-cell"><div className="money-label">Total owed</div><div className="money-value">{money(item.totalOwed)}</div></div>{item.amountReceived > 0 && <div className="money-cell"><div className="money-label">Received</div><div className="money-value" style={{ color: 'hsl(var(--chart-2))' }}>{money(item.amountReceived)}</div></div>}<div className="money-cell"><div className="money-label">Balance owing</div><div className="money-value warn">{money(item.balanceOwing)}</div></div>{item.creditBalance > 0 && <div className="money-cell"><div className="money-label">Client credit</div><div className="money-value" data-testid="value-case-credit" style={{ color: 'hsl(var(--chart-2))' }}>{money(item.creditBalance)}</div></div>}</div>}
     {/* The facts this file is worked from, above the fold. The ticket number
@@ -1653,6 +1852,37 @@ function CaseDetailPage() {
       <div className="case-strip-cell"><span>Court file no.</span><strong className="mono">{item.courtFileNumber || '—'}</strong></div>
       <div className="case-strip-cell"><span>Documents</span><strong data-testid="text-strip-doc-count">{docs.length}{(() => { const gaps = missingCategories(item, docs.map((doc) => doc.category)).length; return gaps ? <span className="casefile-missing-inline"> · {gaps} missing</span> : null; })()}</strong></div>
     </div>
+    {/* Quick jump: one tap to the part of the file you need. */}
+    <nav className="case-nav" aria-label="Case sections" data-testid="case-nav">
+      {([['case-overview', 'Overview'], ['case-documents', 'Documents'], ['case-signatures', 'Retainer & signatures'], ['case-court-dates', 'Court dates'], ['case-payments', 'Payments'], ['case-notes', 'Notes'], ['case-portal', 'Client portal']] as [string, string][]).map(([key, label]) => (
+        <button key={key} type="button" className="case-nav-link" onClick={() => jumpTo(key)}>{label}</button>
+      ))}
+    </nav>
+
+    {/* What to do next on this file, in plain words. */}
+    <section className={`card detail-card case-next${nextSteps.length ? '' : ' case-next-done'}`} data-testid="section-next-steps">
+      <div className="section-head">
+        <div>
+          <div className="section-title">{nextSteps.length ? 'What to do next' : 'All caught up'}</div>
+          <div className="section-kicker">{nextSteps.length ? 'The open tasks on this file, in order of importance.' : 'Nothing is outstanding on this file right now.'}</div>
+        </div>
+        <BadgeCheck size={18} style={{ color: 'hsl(var(--chart-2))' }} />
+      </div>
+      {nextSteps.length > 0 && (
+        <div className="case-next-list">
+          {nextSteps.map((step, index) => (
+            <div key={step.key} className="case-next-row" data-testid={`next-step-${step.key}`}>
+              <span className="case-next-num">{index + 1}</span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div className="case-next-title">{step.title}</div>
+                <div className="case-next-copy">{step.copy}</div>
+              </div>
+              <button type="button" className="button button-ghost" data-testid={`button-next-${step.key}`} onClick={step.run} style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>{step.action} <ArrowRight size={14} /></button>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
     {editing ? <section className="card detail-card" style={{ marginBottom: 18 }}><div className="section-head"><div><div className="section-title">Edit case record</div><div className="section-kicker">Changes save back to the case register.</div></div><button className="button button-accent" data-testid="button-save-case" disabled={update.isPending} onClick={saveEdit}>{update.isPending ? <Loader2 className="animate-spin" size={15} /> : <Check size={15} />} Save changes</button></div><div className="form-grid">{[['intakeDate','Intake date','date'],['offenceDate','Offence date','date'],['officeCode','Office code','text'],['courtLocation','Court location','text'],['courtFileNumber','Court file no.','text'],['courtRoomNumber','Court room','text'],['totalFee','Total fee (CAD)','number'],['nextFollowUpDate','Next follow-up','date']].map(([key, label, type]) => <div className="form-field" key={key}><label className="form-label">{label}</label><input className="field" type={type} data-testid={`input-edit-${key}`} value={form[key] || ''} onChange={(e) => setField(key, e.target.value)} /></div>)}<div className="form-field"><label className="form-label">Status</label><select className="select" data-testid="select-edit-status" value={form.status || ''} onChange={(e) => setField('status', e.target.value)}>{statuses.map((entry) => <option key={entry}>{entry}</option>)}</select></div><div className="form-field full"><label className="form-label">Tickets</label><TicketRowsEditor rows={ticketRows} onChange={setTicketRows} /></div><details className="intake-extra"><summary>Edit ticket, vehicle, driver, court, fees &amp; outcome details</summary><div className="form-grid" style={{ marginTop: 14 }}>{[['responseDeadline','Response deadline','date'],['citationIssuingAgency','Issuing agency','text'],['officerName','Officer name','text'],['officerBadgeNumber','Badge number','text'],['offenceLocation','Offence location','text'],['speedAlleged','Speed alleged','number'],['speedLimit','Speed limit','number'],['licencePlate','Licence plate','text'],['licencePlateRegion','Plate region','text'],['vehicleMake','Make','text'],['vehicleModel','Model','text'],['vehicleYear','Vehicle year','number'],['vehicleColour','Colour','text'],['vehicleVIN','VIN','text'],['driversLicenceNumber','Licence number','text'],['driversLicenceRegion','Licence region','text'],['driversLicenceExpiry','Licence expiry','date'],['courtJurisdiction','Jurisdiction','text'],['hearingType','Hearing type','text'],['partType','Part type','text'],['retainerAmount','Retainer amount','number'],['retainerPaidDate','Retainer paid date','date'],['setFine','Set fine','number'],['victimSurcharge','Victim surcharge','number'],['disbursements','Disbursements','number'],['outcome','Outcome','text'],['reducedCharge','Reduced charge','text'],['courtFineAmount','Court fine (CAD)','number'],['demeritPoints','Demerit points','number'],['closedDate','Closed date','date'],['assignedTo','Assigned to','text']].map(([key, label, type]) => <div className="form-field" key={key}><label className="form-label">{label}</label><input className="field" type={type} data-testid={`input-edit-${key}`} value={form[key] || ''} onChange={(e) => setField(key, e.target.value)} /></div>)}<div className="form-field"><label className="form-label">Speed unit</label><select className="select" value={form.speedUnit || 'km/h'} onChange={(e) => setField('speedUnit', e.target.value)}><option>km/h</option><option>mph</option></select></div><div className="form-field"><label className="form-label">Licence suspended</label><select className="select" value={form.licenceSuspended || ''} onChange={(e) => setField('licenceSuspended', e.target.value)}><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select></div><div className="form-field"><label className="form-label">Priority</label><select className="select" value={form.priority || 'Normal'} onChange={(e) => setField('priority', e.target.value)}>{['Low', 'Normal', 'High', 'Urgent'].map((p) => <option key={p}>{p}</option>)}</select></div><div className="form-field full"><label className="form-label">Tags <span className="muted">(comma separated)</span></label><input className="field" value={form.tags || ''} onChange={(e) => setField('tags', e.target.value)} /></div><div className="form-field"><label className="form-label">Disclosure requested</label><input className="field" type="date" value={form.disclosureRequestedDate || ''} onChange={(e) => setField('disclosureRequestedDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Disclosure received</label><input className="field" type="date" value={form.disclosureReceivedDate || ''} onChange={(e) => setField('disclosureReceivedDate', e.target.value)} /></div></div></details></div>{update.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 13 }}>Could not save changes.</div>}</section> : null}
     {item.status === 'Confirmed' && confirmationDocs.length === 0 && <section className="card detail-card confirmation-prompt" data-testid="section-confirmation">
       <input ref={confirmationInput} type="file" accept="image/*,application/pdf" hidden data-testid="input-confirmation-upload" onChange={uploadConfirmation} />
@@ -1672,7 +1902,7 @@ function CaseDetailPage() {
       </div>
       {confirmationUpload.error && <div className="intake-warn" data-testid="status-confirmation-error">{confirmationUpload.error}</div>}
     </section>}
-    <div className="detail-grid"><div className="stack"><section className="card detail-card"><div className="section-head"><div><div className="section-title">Matter details</div><div className="section-kicker">The facts you need at a glance.</div></div><ClipboardList size={18} className="muted" /></div><div className="form-grid"><div><div className="form-label">Offence</div><div style={{ fontSize: 13, marginTop: 5 }}>{item.offenceDescription || 'Not provided'}</div></div><div><div className="form-label">Statute</div><div className="mono" style={{ marginTop: 5 }}>{item.statuteCode || '—'}</div></div><div><div className="form-label">Next follow-up</div><div style={{ fontSize: 13, marginTop: 5, color: 'hsl(var(--accent))' }}>{dateLabel(item.nextFollowUpDate)}</div></div><div><div className="form-label">Intake date</div><div className="mono" style={{ marginTop: 5 }}>{dateLabel(item.intakeDate)}</div></div>{([['Officer', item.officerName || ''], ['Badge number', item.officerBadgeNumber || ''], ['Issuing agency', item.citationIssuingAgency || ''], ['Office code', item.officeCode || ''], ['Court location', item.courtLocation || ''], ['Court file no.', item.courtFileNumber || ''], ['Hearing', [item.hearingType, item.courtRoomNumber, item.courtJurisdiction].filter(Boolean).join(' · ')]] as [string, string][]).filter(([, value]) => value).map(([label, value]) => <div key={label}><div className="form-label">{label}</div><div className="mono" style={{ fontSize: 12, marginTop: 5 }}>{value}</div></div>)}{item.assignedTo ? <div><div className="form-label">Assigned to</div><div style={{ fontSize: 13, marginTop: 5 }}>{item.assignedTo}</div></div> : null}{(item.tags || []).length ? <div><div className="form-label">Tags</div><div style={{ fontSize: 13, marginTop: 5 }}>{(item.tags || []).join(', ')}</div></div> : null}{!hasVehicle ? <div style={{ gridColumn: '1 / -1' }} className="muted">Vehicle &amp; licence details are not recorded — use Edit record to add them.</div> : null}</div></section>
+    <div className="detail-grid"><div className="stack"><section id="case-overview" className="card detail-card"><div className="section-head"><div><div className="section-title">Matter details</div><div className="section-kicker">The facts you need at a glance.</div></div><ClipboardList size={18} className="muted" /></div><div className="form-grid"><div><div className="form-label">Offence</div><div style={{ fontSize: 13, marginTop: 5 }}>{item.offenceDescription || 'Not provided'}</div></div><div><div className="form-label">Statute</div><div className="mono" style={{ marginTop: 5 }}>{item.statuteCode || '—'}</div></div><div><div className="form-label">Next follow-up</div><div style={{ fontSize: 13, marginTop: 5, color: 'hsl(var(--accent))' }}>{dateLabel(item.nextFollowUpDate)}</div></div><div><div className="form-label">Intake date</div><div className="mono" style={{ marginTop: 5 }}>{dateLabel(item.intakeDate)}</div></div>{([['Officer', item.officerName || ''], ['Badge number', item.officerBadgeNumber || ''], ['Issuing agency', item.citationIssuingAgency || ''], ['Office code', item.officeCode || ''], ['Court location', item.courtLocation || ''], ['Court file no.', item.courtFileNumber || ''], ['Hearing', [item.hearingType, item.courtRoomNumber, item.courtJurisdiction].filter(Boolean).join(' · ')]] as [string, string][]).filter(([, value]) => value).map(([label, value]) => <div key={label}><div className="form-label">{label}</div><div className="mono" style={{ fontSize: 12, marginTop: 5 }}>{value}</div></div>)}{item.assignedTo ? <div><div className="form-label">Assigned to</div><div style={{ fontSize: 13, marginTop: 5 }}>{item.assignedTo}</div></div> : null}{(item.tags || []).length ? <div><div className="form-label">Tags</div><div style={{ fontSize: 13, marginTop: 5 }}>{(item.tags || []).join(', ')}</div></div> : null}{!hasVehicle ? <div style={{ gridColumn: '1 / -1' }} className="muted">Vehicle &amp; licence details are not recorded — use Edit record to add them.</div> : null}</div></section>
 
       {/* ── TICKETS ── */}
       {tickets.length > 0 && <section className="card detail-card" data-testid="section-tickets">
@@ -1716,7 +1946,7 @@ function CaseDetailPage() {
       </section>}
 
       {/* ── COURT DATES ── */}
-      <section className="card detail-card" data-testid="section-court-dates">
+      <section id="case-court-dates" className="card detail-card" data-testid="section-court-dates">
         <div className="section-head">
           <div><div className="section-title">Court dates</div><div className="section-kicker">Schedule appearances and log outcomes.</div></div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
@@ -1786,13 +2016,13 @@ function CaseDetailPage() {
       </section>
 
       {/* ── DOCUMENTS ── */}
-      <CaseDocuments caseId={id} facts={item} />
+      <div id="case-documents"><CaseDocuments caseId={id} facts={item} /></div>
 
       {/* ── RETAINER & SIGNATURES ── */}
-      <section className="card detail-card" data-testid="section-signatures">
+      <section id="case-signatures" className="card detail-card" data-testid="section-signatures">
         <div className="section-head">
           <div><div className="section-title">Retainer &amp; signatures</div><div className="section-kicker">Send an agreement for signature — the signed PDF is filed on the case automatically.</div></div>
-          <button className="button button-ghost" data-testid="button-toggle-signature-form" style={{ minHeight: 30, padding: '0 10px', whiteSpace: 'nowrap', flexShrink: 0 }} onClick={() => setShowSigForm((v) => !v)}>{showSigForm ? <X size={13} /> : <Plus size={13} />} {showSigForm ? 'Close' : 'New request'}</button>
+          <button className="button button-ghost" data-testid="button-toggle-signature-form" style={{ minHeight: 30, padding: '0 10px', whiteSpace: 'nowrap', flexShrink: 0 }} onClick={() => { if (showSigForm) { setShowSigForm(false); } else { useRetainerTemplate(); } }}>{showSigForm ? <X size={13} /> : <Plus size={13} />} {showSigForm ? 'Close' : 'New request'}</button>
         </div>
         {sigQuery.isLoading ? <LoadingState rows={2} /> : signatureRequests.length ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -1816,6 +2046,9 @@ function CaseDetailPage() {
                     </div>
                     <div className="sig-row-actions">
                       <span className={`pill pill-${request.status}`} data-testid={`status-signature-${request.id}`}>{request.status}</span>
+                      {(() => { const doc = docForRequest(request); return doc ? (
+                        <button className="button button-ghost" data-testid={`button-view-retainer-${request.id}`} style={{ minHeight: 28, padding: '0 8px' }} title={`View ${doc.name}`} onClick={() => void viewRetainerDoc(doc)}><FileText size={13} /> View</button>
+                      ) : null; })()}
                       {request.status === 'pending' && (
                         <>
                           <button className="button button-accent" data-testid={`button-email-sign-${request.id}`} style={{ minHeight: 28, padding: '0 10px' }} onClick={() => sendSignature(request.id)} disabled={sigSend.isPending} title="Email the signing link to the client">
@@ -1872,11 +2105,12 @@ function CaseDetailPage() {
               <input className="field" data-testid="input-sign-title" value={sigForm.title} onChange={(e) => setSigForm({ ...sigForm, title: e.target.value })} placeholder="Retainer agreement" />
             </div>
             <div className="form-field">
-              <label className="form-label">Attach document <span className="muted">(optional)</span></label>
+              <label className="form-label">Attached retainer <span className="muted">(filled from the firm template)</span></label>
               <select className="select" data-testid="select-sign-document" value={sigForm.documentId} onChange={(e) => setSigForm({ ...sigForm, documentId: e.target.value })}>
                 <option value="">None — written agreement</option>
-                {docs.map((doc) => <option key={doc.id} value={doc.id}>{doc.name}</option>)}
+                {docs.filter((doc) => !isSignedCopy(doc)).map((doc) => <option key={doc.id} value={doc.id}>{doc.name}</option>)}
               </select>
+              <div className="muted" style={{ fontSize: 10 }}>{sigForm.documentId ? 'The firm retainer PDF is attached by default — nobody has to pick it. Change only if you need another document.' : 'Generate the retainer PDF above and it attaches automatically.'}</div>
             </div>
             <div className="form-field full">
               <label className="form-label">Agreement text <span className="muted">(shown under the document)</span></label>
@@ -1936,12 +2170,33 @@ function CaseDetailPage() {
               </div>
               <div className="form-field full">
                 <label className="form-label">Signature of the authorized paralegal <span className="muted">(stamped on the retainer)</span></label>
-                <SignaturePad key={retainerPadKey} onChange={setLawyerSignature} />
+                {savedSignatures.length > 0 ? (
+                  <div data-testid="saved-signatures" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+                    {savedSignatures.map((sig) => (
+                      <span key={sig.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, border: selectedSignatureId === sig.id ? '1px solid hsl(var(--accent))' : '1px solid hsl(var(--border))', borderRadius: 10, padding: '4px 6px', background: selectedSignatureId === sig.id ? 'hsl(var(--accent) / .08)' : 'transparent' }}>
+                        <button type="button" data-testid={`button-use-signature-${sig.id}`} onClick={() => pickSavedSignature(sig)} title={`Use the saved signature of ${sig.name}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, border: 0, background: 'transparent', cursor: 'pointer', padding: 0 }}>
+                          <img src={sig.dataUrl} alt={`Saved signature — ${sig.name}`} style={{ height: 30, maxWidth: 120, objectFit: 'contain', background: '#fff', borderRadius: 6, border: '1px solid hsl(var(--border))' }} />
+                          <span style={{ fontSize: 11, fontWeight: 600 }}>{sig.name}</span>
+                        </button>
+                        <button type="button" className="button button-ghost" data-testid={`button-delete-signature-${sig.id}`} onClick={() => deleteSavedSignature(sig)} title="Remove saved signature" style={{ minHeight: 22, padding: '0 6px' }}><Trash2 size={11} /></button>
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="muted" style={{ fontSize: 11, marginBottom: 6 }}>Draw your signature once and save it here — next retainer you just pick it.</div>
+                )}
+                <SignaturePad key={retainerPadKey} onChange={onDrawSignature} />
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+                  <input className="field" data-testid="input-signature-name" value={signatureName} onChange={(e) => setSignatureName(e.target.value)} placeholder="Name on saved signature" aria-label="Name on saved signature" style={{ maxWidth: 220, minHeight: 30, fontSize: 12 }} />
+                  <button type="button" className="button button-ghost" data-testid="button-save-signature" disabled={!lawyerSignature || savingSignature || !!selectedSignatureId} onClick={saveSignature} style={{ minHeight: 27, padding: '0 10px', fontSize: 11 }}>{savingSignature ? <Loader2 className="animate-spin" size={12} /> : <PenLine size={12} />} {selectedSignatureId ? 'Saved signature selected' : 'Save signature for next time'}</button>
+                  {signatureNotice && <span className="muted" data-testid="text-signature-notice" style={{ fontSize: 11 }}>{signatureNotice}</span>}
+                </div>
               </div>
             </div>
             {retainerError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }}>{retainerError}</div>}
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10, alignItems: 'center' }}>
               <button className="button button-primary" data-testid="button-generate-retainer" disabled={retainerBusy || !retainerFields.clientName.trim()} onClick={generateRetainerPdf} style={{ marginTop: 0 }}>{retainerBusy ? <Loader2 className="animate-spin" size={15} /> : <FileText size={15} />} Generate retainer PDF</button>
+              {attachedRetainerDoc && <button type="button" className="button button-ghost" data-testid="button-view-attached-retainer" onClick={() => void viewRetainerDoc(attachedRetainerDoc)} style={{ marginTop: 0 }}><Eye size={14} /> View attached retainer</button>}
               <span className="muted" style={{ fontSize: 11 }}>The client's signature is stamped on the “Signature of the client” line when they sign the link.</span>
             </div>
           </div>}
@@ -1959,74 +2214,9 @@ function CaseDetailPage() {
         </div>}
       </section>
 
-      {/* ── TRUST LEDGER ── */}
-      <section className="card detail-card" data-testid="section-trust">
-        <div className="section-head">
-          <div><div className="section-title">Trust ledger</div><div className="section-kicker">Client funds held in trust{trustEntries.length ? ` · ${trustEntries.length} ${trustEntries.length === 1 ? 'entry' : 'entries'}` : ''}.</div></div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-            <ShieldCheck size={18} className="muted" />
-            <button className="button button-ghost" data-testid="button-toggle-trust-form" style={{ minHeight: 28, padding: '0 10px' }} onClick={() => setShowTrustForm((v) => !v)}>{showTrustForm ? <X size={13} /> : <Plus size={13} />} {showTrustForm ? 'Cancel' : 'Record entry'}</button>
-          </div>
-        </div>
-        {(trustEntries.length > 0 || (trustQuery.data?.trustBalance ?? 0) !== 0) && <div className="money-band" style={{ marginBottom: 14 }}>
-          <div className="money-cell"><div className="money-label">Trust balance</div><div className="money-value" data-testid="value-trust-balance">{money(trustQuery.data?.trustBalance ?? 0)}</div></div>
-        </div>}
-        {trustQuery.isLoading ? <LoadingState rows={2} /> : trustEntries.length ? (
-          <div className="table-scroll">
-            <table className="data-table">
-              <thead><tr><th>Date</th><th>Type</th><th>Amount</th><th>Note</th><th /></tr></thead>
-              <tbody>
-                {trustEntries.map((entry) => (
-                  <tr key={entry.id} data-testid={`row-trust-${entry.id}`}>
-                    <td className="mono">{dateLabel(entry.date)}</td>
-                    <td><span className={`pill pill-${entry.type}`}>{entry.type}</span></td>
-                    <td className="mono" style={{ color: entry.type === 'deposit' ? 'hsl(var(--chart-2))' : 'hsl(var(--accent))' }}>{entry.type === 'deposit' ? '+' : '−'}{money(entry.amount)}</td>
-                    <td className="muted" style={{ fontSize: 11 }}>{entry.note || '—'}</td>
-                    <td><button className="button button-danger" data-testid={`button-delete-trust-${entry.id}`} style={{ minHeight: 28, padding: '0 8px' }} onClick={() => deleteTrustEntry(entry.id)}><Trash2 size={13} /></button></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : <div className="muted" style={{ fontSize: 12, padding: '6px 0' }}>No trust activity on this file yet.</div>}
-        {showTrustForm && <div className="mini-form">
-          <div className="form-grid">
-            <div className="form-field">
-              <label className="form-label">Type</label>
-              <select className="select" data-testid="select-trust-type" value={trustForm.type} onChange={(e) => setTrustForm({ ...trustForm, type: e.target.value })}>
-                <option value="deposit">Deposit</option>
-                <option value="withdrawal">Withdrawal</option>
-                <option value="transfer">Transfer to fees</option>
-              </select>
-            </div>
-            <div className="form-field">
-              <label className="form-label">Amount (CAD)</label>
-              <input className="field" type="number" min="0.01" step="0.01" data-testid="input-trust-amount" value={trustForm.amount} onChange={(e) => setTrustForm({ ...trustForm, amount: e.target.value })} placeholder="250" />
-            </div>
-            <div className="form-field">
-              <label className="form-label">Date</label>
-              <input className="field" type="date" data-testid="input-trust-date" value={trustForm.date} onChange={(e) => setTrustForm({ ...trustForm, date: e.target.value })} />
-            </div>
-            <div className="form-field">
-              <label className="form-label">Note <span className="muted">(optional)</span></label>
-              <input className="field" data-testid="input-trust-note" value={trustForm.note} onChange={(e) => setTrustForm({ ...trustForm, note: e.target.value })} placeholder="Retainer for trial" />
-            </div>
-          </div>
-          <button className="button button-primary" data-testid="button-add-trust" disabled={trustCreate.isPending || !trustForm.amount} onClick={addTrustEntry}>{trustCreate.isPending ? <Loader2 className="animate-spin" size={15} /> : <Plus size={15} />} Record trust entry</button>
-          {trustCreate.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }}>
-            {(trustCreate.error as any)?.status === 422 ? 'Insufficient trust balance for a withdrawal or transfer.' : 'Trust entry was not saved.'}
-          </div>}
-        </div>}
-      </section>
-
-      {/* ── EXPENSES ── */}
-      <section className="card detail-card" data-testid="section-expenses">
-        <CaseExpensesPanel caseId={id} />
-      </section>
-
-      <section className="card detail-card"><div className="section-head"><div><div className="section-title">Activity timeline</div><div className="section-kicker">Notes, payments, and appearances in one thread.</div></div><Activity size={18} className="muted" /></div>{timeline.length ? <div className="timeline">{timeline.map((entry) => <div className="timeline-item" key={entry.key}><div className="timeline-dot" /><div className="timeline-date">{dateLabel(entry.date)}</div><div className="timeline-title">{entry.title}{entry.kind === 'note' && entry.clientVisible ? <span className="pill pill-shared" style={{ marginLeft: 6 }}>CLIENT</span> : null}{entry.payment?.isVoided ? <span className="pill pill-void" style={{ marginLeft: 6 }}>VOID</span> : entry.payment?.isRefund ? <span className="pill pill-refund" style={{ marginLeft: 6 }}>REFUND</span> : null}{entry.payment && !entry.payment.isVoided && !entry.payment.isRefund ? <span className="pill pill-default" style={{ marginLeft: 6 }}>{entry.payment.allocationType}</span> : null}</div><div className="timeline-copy">{entry.copy}</div>{entry.kind === 'note' ? <div style={{ display: 'flex', gap: 6, marginTop: 7 }}><button className="button button-ghost" style={{ minHeight: 24, padding: '0 8px', fontSize: 11 }} data-testid={`button-edit-note-${entry.noteId}`} onClick={() => editNote(entry.noteId, entry.text)}><PenLine size={12} /> Edit</button><button className="button button-danger" style={{ minHeight: 24, padding: '0 8px' }} data-testid={`button-delete-note-${entry.noteId}`} onClick={() => deleteNote(entry.noteId)}><Trash2 size={12} /></button></div> : null}{entry.kind === 'payment' && entry.payment && !entry.payment.isVoided && !entry.payment.isRefund ? <div style={{ display: 'flex', gap: 6, marginTop: 7 }}><button className="button button-ghost" style={{ minHeight: 24, padding: '0 8px', fontSize: 11 }} data-testid={`button-void-payment-${entry.payment.id}`} onClick={() => voidPay(entry.payment!.id, entry.payment!.amount)}><X size={12} /> Void</button><button className="button button-ghost" style={{ minHeight: 24, padding: '0 8px', fontSize: 11 }} data-testid={`button-refund-payment-${entry.payment.id}`} onClick={() => refundPay(entry.payment!.id, entry.payment!.amount)}><Receipt size={12} /> Refund</button></div> : null}</div>)}</div> : <EmptyState title="No activity yet" copy="Add the first note or payment to start the case history." />}</section></div>
+      <section id="case-activity" className="card detail-card"><div className="section-head"><div><div className="section-title">Activity timeline</div><div className="section-kicker">Notes, payments, and appearances in one thread.</div></div><Activity size={18} className="muted" /></div>{timeline.length ? <div className="timeline">{timeline.map((entry) => <div className="timeline-item" key={entry.key}><div className="timeline-dot" /><div className="timeline-date">{dateLabel(entry.date)}</div><div className="timeline-title">{entry.title}{entry.kind === 'note' && entry.clientVisible ? <span className="pill pill-shared" style={{ marginLeft: 6 }}>CLIENT</span> : null}{entry.payment?.isVoided ? <span className="pill pill-void" style={{ marginLeft: 6 }}>VOID</span> : entry.payment?.isRefund ? <span className="pill pill-refund" style={{ marginLeft: 6 }}>REFUND</span> : null}{entry.payment && !entry.payment.isVoided && !entry.payment.isRefund ? <span className="pill pill-default" style={{ marginLeft: 6 }}>{entry.payment.allocationType}</span> : null}</div><div className="timeline-copy">{entry.copy}</div>{entry.kind === 'note' ? <div style={{ display: 'flex', gap: 6, marginTop: 7 }}><button className="button button-ghost" style={{ minHeight: 24, padding: '0 8px', fontSize: 11 }} data-testid={`button-edit-note-${entry.noteId}`} onClick={() => editNote(entry.noteId, entry.text)}><PenLine size={12} /> Edit</button><button className="button button-danger" style={{ minHeight: 24, padding: '0 8px' }} data-testid={`button-delete-note-${entry.noteId}`} onClick={() => deleteNote(entry.noteId)}><Trash2 size={12} /></button></div> : null}{entry.kind === 'payment' && entry.payment && !entry.payment.isVoided && !entry.payment.isRefund ? <div style={{ display: 'flex', gap: 6, marginTop: 7 }}><button className="button button-ghost" style={{ minHeight: 24, padding: '0 8px', fontSize: 11 }} data-testid={`button-void-payment-${entry.payment.id}`} onClick={() => voidPay(entry.payment!.id, entry.payment!.amount)}><X size={12} /> Void</button><button className="button button-ghost" style={{ minHeight: 24, padding: '0 8px', fontSize: 11 }} data-testid={`button-refund-payment-${entry.payment.id}`} onClick={() => refundPay(entry.payment!.id, entry.payment!.amount)}><Receipt size={12} /> Refund</button></div> : null}</div>)}</div> : <EmptyState title="No activity yet" copy="Add the first note or payment to start the case history." />}</section></div>
       <div className="stack">
-        <section className="card detail-card" data-testid="section-payments">
+        <section id="case-payments" className="card detail-card" data-testid="section-payments">
           <div className="section-head">
             <div><div className="section-title">Payments</div><div className="section-kicker">A receipt is issued and the case invoice is updated automatically.</div></div>
             <button className="button button-ghost" data-testid="button-toggle-payment-form" style={{ minHeight: 28, padding: '0 10px', whiteSpace: 'nowrap', flexShrink: 0 }} onClick={() => setShowPaymentForm((v) => !v)}>{showPaymentForm ? <X size={13} /> : <Plus size={13} />} {showPaymentForm ? 'Cancel' : 'Record payment'}</button>
@@ -2083,7 +2273,7 @@ function CaseDetailPage() {
             {payment.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }} data-testid="error-record-payment">{apiErrorText(payment.error, 'Payment was not recorded.')}</div>}
           </div>}
         </section>
-        <section className="card detail-card" data-testid="section-notes">
+        <section id="case-notes" className="card detail-card" data-testid="section-notes">
           <div className="section-head">
             <div><div className="section-title">Notes</div><div className="section-kicker">Leave a clear breadcrumb for future you.</div></div>
             <button className="button button-ghost" data-testid="button-toggle-note-form" style={{ minHeight: 28, padding: '0 10px', whiteSpace: 'nowrap', flexShrink: 0 }} onClick={() => setShowNoteForm((v) => !v)}>{showNoteForm ? <X size={13} /> : <Plus size={13} />} {showNoteForm ? 'Cancel' : 'Add note'}</button>
@@ -2095,6 +2285,33 @@ function CaseDetailPage() {
             {note.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }}>Note was not added.</div>}
           </div>}
         </section>
+      {/* ── CLIENT PORTAL ── */}
+      <section id="case-portal" className="card detail-card" data-testid="section-portal">
+        <div className="section-head">
+          <div><div className="section-title">Client portal</div><div className="section-kicker">A private link this client can open to see their cases, dates, and documents.</div></div>
+          <Link2 size={18} className="muted" />
+        </div>
+        {portalUrl ? (
+          <>
+            <div className="portal-link-box mono" data-testid="value-portal-url">{portalUrl}</div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+              <a className="button button-primary" data-testid="button-open-portal" style={{ textDecoration: 'none' }} href={portalUrl} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Open portal</a>
+              <button className="button button-ghost" data-testid="button-copy-portal" onClick={copyPortalLink}><Copy size={14} /> {copiedPortal ? 'Copied' : 'Copy link'}</button>
+              <button className="button button-ghost" data-testid="button-email-portal" disabled={emailPortal.isPending} title="Email this link to the client" onClick={emailPortalLink}><Mail size={14} /> {emailPortal.isPending ? 'Sending…' : 'Email link'}</button>
+              <button className="button button-ghost" data-testid="button-rotate-portal" disabled={issuePortal.isPending} title="Issue a fresh link (the old one stops working)" onClick={() => issuePortal.mutate({ id: clientId }, { onSuccess: refreshClient })}>{issuePortal.isPending ? 'Rotating…' : 'Rotate'}</button>
+              <button className="button button-danger" data-testid="button-revoke-portal" disabled={revokePortal.isPending} onClick={() => { if (window.confirm('Revoke this client\u2019s portal link? They will no longer be able to open it.')) revokePortal.mutate({ id: clientId }, { onSuccess: refreshClient }); }}><Trash2 size={14} /> Revoke</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="muted" style={{ fontSize: 12 }}>{clientQuery.isLoading ? 'Checking the client record…' : 'No portal link yet. Issue one and share it with the client — no login needed on their side.'}</div>
+            <button className="button button-primary" data-testid="button-issue-portal" style={{ marginTop: 12 }} disabled={issuePortal.isPending || !clientId} onClick={() => issuePortal.mutate({ id: clientId }, { onSuccess: refreshClient })}>{issuePortal.isPending ? <Loader2 className="animate-spin" size={15} /> : <Link2 size={15} />} Issue portal link</button>
+            <button className="button button-ghost" data-testid="button-email-portal-new" style={{ marginTop: 8 }} disabled={emailPortal.isPending || !clientId} onClick={emailPortalLink}><Mail size={14} /> {emailPortal.isPending ? 'Sending…' : 'Email portal link'}</button>
+          </>
+        )}
+        {issuePortal.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 10 }}>Portal link could not be issued.</div>}
+        {emailFeedback && <div data-testid="text-portal-email-feedback" style={{ fontSize: 11, marginTop: 10, color: emailFeedback.startsWith('Portal link emailed') ? 'hsl(var(--chart-2))' : 'hsl(var(--accent))' }}>{emailFeedback}</div>}
+      </section>
       </div>
     </div>
     {/* The paper copy the office prints for a physical file. Hidden on screen
@@ -2111,6 +2328,30 @@ function CaseDetailPage() {
           <div>Signed {signatureStamp(printRecord.signedAt)} · electronic signature{printRecord.consentGiven ? ' · terms read and confirmed' : ''}</div>
         </div>
       </div>
+    )}
+    {/* Retainer preview dialog — portalled so the fixed overlay covers the page. */}
+    {retainerViewOpen && createPortal(
+      <div className="casefile-viewer" role="dialog" aria-modal="true" aria-label={retainerView?.name || 'Retainer document'} onClick={closeRetainerView} data-testid="dialog-retainer-viewer">
+        <div className="casefile-viewer-bar" onClick={(event) => event.stopPropagation()}>
+          <span>{retainerView?.name || 'Retainer document'}</span>
+          {retainerView && <a className="button casefile-viewer-link" href={retainerView.url} target="_blank" rel="noopener noreferrer">Open in new tab</a>}
+          <button type="button" className="casefile-viewer-step" aria-label="Close" onClick={closeRetainerView}><X size={15} /></button>
+        </div>
+        <div className="casefile-viewer-body" onClick={(event) => event.stopPropagation()}>
+          {retainerViewLoading
+            ? <Loader2 size={22} className="animate-spin" />
+            : retainerViewError
+              ? <div className="casefile-viewer-none">{retainerViewError}</div>
+              : !retainerView
+                ? <div className="casefile-viewer-none">This file cannot be opened right now.</div>
+                : retainerView.type.startsWith('image/') && !retainerViewBroken
+                  ? <img src={retainerView.url} alt={retainerView.name} onError={() => setRetainerViewBroken(true)} />
+                  : retainerView.type === 'application/pdf' && !retainerViewBroken
+                    ? <PdfPages src={retainerView.url} />
+                    : <div className="casefile-viewer-none">No preview for this file type. <a href={retainerView.url} download={retainerView.name}>Download it</a>.</div>}
+        </div>
+      </div>,
+      document.body,
     )}
   </>;
 }

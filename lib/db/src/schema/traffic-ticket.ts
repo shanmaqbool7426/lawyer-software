@@ -574,6 +574,25 @@ export type CalendarConnection = InferSchemaType<typeof calendarConnectionSchema
 export const CalendarConnectionModel: Model<CalendarConnection> =
   model<CalendarConnection>("CalendarConnection", calendarConnectionSchema);
 
+// ─── Saved staff signatures ─────────────────────────────────────────────────
+// A paralegal draws their signature once, stores it on the workspace, and
+// stamps it on retainers by picking it instead of redrawing every time.
+const savedSignatureSchema = new Schema(
+  {
+    id:        { type: String, required: true, unique: true, index: true, default: uid },
+    tenantId:  { type: String, required: true, index: true },
+    name:      { type: String, required: true },
+    dataUrl:   { type: String, required: true },
+    createdBy: { type: String, default: null },
+    createdAt: { type: Date, default: () => new Date() },
+  },
+  { versionKey: false },
+);
+savedSignatureSchema.index({ tenantId: 1, createdAt: -1 });
+
+export type SavedSignature = InferSchemaType<typeof savedSignatureSchema>;
+export const SavedSignatureModel: Model<SavedSignature> = model<SavedSignature>("SavedSignature", savedSignatureSchema);
+
 export const CounterModel = model(
   "Counter",
   counterSchema,

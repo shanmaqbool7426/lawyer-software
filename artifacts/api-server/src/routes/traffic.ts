@@ -103,6 +103,7 @@ import {
   NoteModel,
   OrganizationModel,
   PaymentModel,
+  SavedSignatureModel,
   SignatureRequestModel,
   TrustEntryModel,
   UploadSessionModel,
@@ -1988,7 +1989,12 @@ async function retainerDocumentFor(tenantId: string, caseId: string, withData = 
     .select(withData ? DOC_SIGN_FIELDS : DOC_SUMMARY_FIELDS)
     .sort({ uploadedAt: -1 })
     .lean<SignatureDocSummary[]>();
-  return docs.find((doc) => documentCategoryOf(doc) === "retainer") ?? null;
+  // The firm retainer (the generated template or the uploaded retainer) is the
+  // default document. A signed copy is proof of a finished signing, so it is
+  // never handed out again as the paper to send.
+  return (
+    docs.find((doc) => documentCategoryOf(doc) === "retainer" && !/ — signed /i.test(doc.name)) ?? null
+  );
 }
 
 async function documentForSignatureRequest(
@@ -2115,6 +2121,60 @@ router.get("/cases/:id/signature-requests", async (req, res): Promise<void> => {
       ),
     }),
   );
+});
+
+// ── Saved staff signatures ──────────────────────────────────────────────────
+// A paralegal draws their signature once, saves it on the workspace, and then
+// stamps it on a retainer by picking it instead of drawing it again.
+const SIGNATURE_DATA_RE = /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/;
+const SIGNATURE_MAX_CHARS = 600_000;
+
+router.get("/signatures", async (_req, res): Promise<void> => {
+  const tenantId = tenantOf(res);
+  const signatures = await SavedSignatureModel.find({ tenantId }).sort({ createdAt: -1 }).lean();
+  res.json({
+    data: signatures.map((sig) => ({
+      id: sig.id,
+      name: sig.name,
+      dataUrl: sig.dataUrl,
+      createdBy: sig.createdBy ?? null,
+      createdAt: sig.createdAt,
+    })),
+  });
+});
+
+router.post("/signatures", async (req, res): Promise<void> => {
+  const tenantId = tenantOf(res);
+  const body = (req.body ?? {}) as { name?: unknown; dataUrl?: unknown };
+  const dataUrl = typeof body.dataUrl === "string" ? body.dataUrl : "";
+  const name = (typeof body.name === "string" ? body.name.trim() : "").slice(0, 80) || memberName(res);
+  if (!SIGNATURE_DATA_RE.test(dataUrl)) {
+    res.status(400).json({ error: "Signature must be a PNG or JPEG image" });
+    return;
+  }
+  if (dataUrl.length > SIGNATURE_MAX_CHARS) {
+    res.status(400).json({ error: "Signature image is too large" });
+    return;
+  }
+  const createdBy = (res.locals.member as { id?: string } | undefined)?.id ?? null;
+  const created = await SavedSignatureModel.create({ tenantId, name, dataUrl, createdBy });
+  res.status(201).json({
+    id: created.id,
+    name: created.name,
+    dataUrl: created.dataUrl,
+    createdBy: created.createdBy,
+    createdAt: created.createdAt,
+  });
+});
+
+router.delete("/signatures/:signatureId", async (req, res): Promise<void> => {
+  const tenantId = tenantOf(res);
+  const result = await SavedSignatureModel.deleteOne({ tenantId, id: String(req.params.signatureId ?? "") });
+  if (!result.deletedCount) {
+    res.status(404).json({ error: "Signature not found" });
+    return;
+  }
+  res.sendStatus(204);
 });
 
 router.post("/cases/:id/signature-requests", async (req, res): Promise<void> => {

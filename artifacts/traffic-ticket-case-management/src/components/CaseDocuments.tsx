@@ -138,8 +138,6 @@ export function CaseDocuments({ caseId, facts }: { caseId: string; facts: CaseFa
 
   const needed = neededCategories(facts);
   const missing = needed.filter((key) => !byCategory.has(key));
-  // Slots on screen: what the matter needs, plus whatever already holds paper.
-  const shown = CASE_FILE.filter((entry) => needed.includes(entry.key) || byCategory.has(entry.key));
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: getListCaseDocumentsQueryKey(caseId) });
@@ -350,36 +348,6 @@ export function CaseDocuments({ caseId, facts }: { caseId: string; facts: CaseFa
             <Camera size={15} />
           </button>
         </span>
-      </div>
-
-      <div className="casefile-grid">
-        {shown.map((entry) => {
-          const files = byCategory.get(entry.key) ?? [];
-          const isNeeded = needed.includes(entry.key);
-          const state = files.length ? 'have' : isNeeded ? 'need' : 'optional';
-          return (
-            <button
-              key={entry.key}
-              type="button"
-              className={`casefile-slot casefile-slot-btn casefile-slot-${state}${dragOver === entry.key ? ' casefile-drag' : ''}`}
-              data-testid={`slot-doc-${entry.key}`}
-              title={`Upload ${entry.label}`}
-              onClick={() => openPicker(entry.key)}
-              {...dropProps(entry.key)}
-            >
-              <span className="casefile-slot-head">
-                <span className="casefile-slot-label">{entry.label}</span>
-                {state === 'have'
-                  ? <span className="casefile-badge casefile-badge-have"><Check size={11} /> {files.length}</span>
-                  : state === 'need'
-                    ? <span className="casefile-badge casefile-badge-need">Needed</span>
-                    : null}
-              </span>
-              <span className="casefile-slot-hint">{entry.hint}</span>
-              <span className="casefile-slot-cta">{files.length ? 'Add another' : 'Add'}</span>
-            </button>
-          );
-        })}
       </div>
 
       {queue.length > 0 && (

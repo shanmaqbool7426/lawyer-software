@@ -1021,3 +1021,18 @@
 .auth-foot { margin-top:20px; padding-top:16px; border-top:1px solid hsl(var(--border)); font-size:12px; line-height:1.5; color:hsl(var(--muted-foreground)); }
 .auth-foot a { color:hsl(var(--accent)); font-weight:700; }
 @media (max-width: 640px) { .auth-card { padding:26px 20px; } }
+
+/* ── Case page: quick jump bar + "what to do next" ───────────────────── */
+.case-nav { position:sticky; top:10px; z-index:6; display:flex; gap:4px; flex-wrap:wrap; padding:7px; margin:16px 0 0; background:hsl(var(--card) / .94); backdrop-filter:blur(8px); border:1px solid hsl(var(--border)); border-radius:12px; box-shadow:var(--shadow-sm); }
+.case-nav-link { border:0; background:transparent; color:hsl(var(--muted-foreground)); font-size:12px; font-weight:600; padding:7px 11px; border-radius:8px; transition:background-color .15s, color .15s; }
+.case-nav-link:hover { background:hsl(var(--accent) / .12); color:hsl(var(--accent)); }
+.case-next { margin-top:16px; }
+.case-next-done { border-left:3px solid hsl(var(--chart-2) / .6); }
+.case-next-list { display:flex; flex-direction:column; margin-top:12px; }
+.case-next-row { display:flex; align-items:center; gap:12px; padding:12px 0; border-top:1px solid hsl(var(--border)); }
+.case-next-row:first-child { border-top:0; }
+.case-next-num { width:24px; height:24px; flex:0 0 24px; display:grid; place-items:center; border-radius:50%; background:hsl(var(--accent) / .14); color:hsl(var(--accent)); font:700 11px var(--app-font-mono); }
+.case-next-title { font-size:13px; font-weight:700; }
+.case-next-copy { color:hsl(var(--muted-foreground)); font-size:11px; margin-top:2px; }
+#case-overview, #case-documents, #case-signatures, #case-court-dates, #case-payments, #case-notes, #case-portal, #case-activity { scroll-margin-top:66px; }
+@media (max-width: 720px) { .case-nav { position:static; } .case-next-row { flex-wrap:wrap; } }
