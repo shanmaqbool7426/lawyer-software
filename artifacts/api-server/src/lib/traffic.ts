@@ -54,6 +54,9 @@ export type CaseListFilters = {
   outstanding?: boolean;
   dateFrom?: string;
   dateTo?: string;
+  // "updatedAt" lists the most recently touched matters first; anything else
+  // keeps the register's newest-case-number order.
+  sort?: string;
 };
 
 type CaseRow = {
@@ -414,7 +417,9 @@ export async function getCaseRows(filters: CaseListFilters) {
     caseQ.$and = [{ $or: ors }];
   }
 
-  const rows = await CaseModel.find(caseQ).sort({ caseNumber: -1 }).lean();
+  const order: Record<string, 1 | -1> =
+    filters.sort === "updatedAt" ? { updatedAt: -1, caseNumber: -1 } : { caseNumber: -1 };
+  const rows = await CaseModel.find(caseQ).sort(order).lean();
   const clientIds = Array.from(new Set(rows.map((row) => row.clientId)));
   const clients = await ClientModel.find({ tenantId, id: { $in: clientIds } }).lean();
   const clientById = new Map(clients.map((client) => [client.id, client]));

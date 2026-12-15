@@ -465,6 +465,7 @@ router.get("/cases", async (req, res): Promise<void> => {
     tenantId,
     dateFrom: dateFrom?.toISOString().slice(0, 10),
     dateTo: dateTo?.toISOString().slice(0, 10),
+    sort: typeof req.query.sort === "string" ? req.query.sort : undefined,
   });
   const total = allCases.length;
   const start = (page - 1) * limit;
