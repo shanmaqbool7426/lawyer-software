@@ -246,11 +246,14 @@ router.get("/invoices", async (req, res): Promise<void> => {
   }
 
   const sortSpec: Record<string, 1 | -1> =
-    sort === "oldest" ? { invoiceNumber: 1 }
+    // "Newest first" follows when the invoice was recorded rather than the
+    // number alone, so a recently added client's invoice lands on top even
+    // when older imports carry higher numbers.
+    sort === "oldest" ? { createdAt: 1, invoiceNumber: 1 }
     : sort === "amount_desc" ? { total: -1 }
     : sort === "amount_asc" ? { total: 1 }
     : sort === "due_asc" ? { dueDate: 1 }
-    : { invoiceNumber: -1 };
+    : { createdAt: -1, invoiceNumber: -1 };
 
   const total = await InvoiceModel.countDocuments(query);
   const invoices = await InvoiceModel.find(query)
