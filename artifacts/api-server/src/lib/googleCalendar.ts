@@ -259,11 +259,14 @@ export async function saveConnection(input: {
 }
 
 // ─── Google HTTP ─────────────────────────────────────────────────────────────
+const GOOGLE_TIMEOUT_MS = 10_000;
+
 async function refreshAccessToken(conn: any): Promise<string> {
   const refreshToken = decryptToken(conn.refreshToken);
   const res = await fetch(GOOGLE_TOKEN_URL, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
+    signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS),
     body: new URLSearchParams({
       client_id: clientId(),
       client_secret: clientSecret(),
@@ -303,6 +306,8 @@ async function googleFetch(conn: any, path: string, init: RequestInit = {}): Pro
     const token = await accessTokenFor(conn, force);
     return fetch(url, {
       ...init,
+      // A hanging Google call must not eat the serverless request budget.
+      signal: init.signal ?? AbortSignal.timeout(GOOGLE_TIMEOUT_MS),
       headers: {
         ...(init.headers as Record<string, string> | undefined),
         authorization: `Bearer ${token}`,
@@ -458,9 +463,17 @@ export async function pushAppointment(tenantId: string, appointmentId: string): 
     });
     return true;
   } catch (error: any) {
-    await markSync(appt.id, tenantId, {
-      googleSyncError: String(error?.message ?? "Google sync failed").slice(0, 400),
-    });
+    const message = String(error?.message ?? "Google sync failed").slice(0, 400);
+    await markSync(appt.id, tenantId, { googleSyncError: message });
+    // The stored Google consent is dead (revoked or expired): say so on the
+    // connection itself so the schedule offers Reconnect instead of failing
+    // silently on every new court date.
+    if (/token refresh failed/i.test(message)) {
+      await CalendarConnectionModel.updateOne(
+        { id: conn.id },
+        { $set: { lastError: "Google access expired — click Reconnect to sign in to Google again.", updatedAt: new Date() } },
+      );
+    }
     return false;
   }
 }
@@ -632,6 +645,10 @@ async function pullFromGoogle(conn: any): Promise<{ pulled: number; updated: num
 
 /** Push everything that has never reached Google (first connect / retries). */
 async function pushPending(conn: any): Promise<number> {
+  // Kept inside a request budget: a first connect on a real practice pushes
+  // dozens of court dates, and one slow pass must not 504 the whole sync. The
+  // next sync picks up whatever is left.
+  const deadline = Date.now() + 18_000;
   const pending: any[] = await AppointmentModel.find({
     tenantId: conn.tenantId,
     isDeleted: { $ne: true },
@@ -640,15 +657,23 @@ async function pushPending(conn: any): Promise<number> {
     $or: [{ googleEventId: null }, { googleSyncError: { $ne: null } }],
   })
     .sort({ startAt: 1 })
-    // Kept small: a sync runs inside a request and must not hit the 30 s
-    // serverless ceiling. The next sync picks up whatever is left.
     .limit(120)
     .lean();
 
   let pushed = 0;
+  let failed = 0;
   for (const appt of pending) {
+    if (Date.now() > deadline) break;
     const ok = await pushAppointment(conn.tenantId, appt.id);
-    if (ok) pushed += 1;
+    if (ok) {
+      pushed += 1;
+      failed = 0;
+    } else {
+      failed += 1;
+      // A dead consent fails every row the same way: stop early instead of
+      // grinding through the whole register.
+      if (failed >= 5) break;
+    }
   }
   return pushed;
 }

@@ -352,6 +352,7 @@ function GoogleSyncPanel() {
               </div>
               <div className="muted" style={{ fontSize: 10.5, marginTop: 1 }}>
                 Two-way sync · {status?.syncedCount ?? 0} event{(status?.syncedCount ?? 0) === 1 ? '' : 's'} on the books
+                {(status?.errorCount ?? 0) > 0 ? ` · ${status?.errorCount} could not be sent` : ''}
                 {status?.lastSyncedAt ? ` · last sync ${new Date(status.lastSyncedAt).toLocaleString('en-CA', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ' · not synced yet'}
               </div>
             </>
@@ -383,7 +384,7 @@ function GoogleSyncPanel() {
                 {sync.isPending ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
                 {sync.isPending ? 'Syncing…' : 'Sync now'}
               </button>
-              {(status?.lastError || !status?.calendarName) && (
+              {(status?.lastError || !status?.calendarName || (status?.errorCount ?? 0) > 0) && (
                 <button className="button button-accent" style={{ minHeight: 30, padding: '0 10px', fontSize: 11 }}
                   onClick={handleReconnect} disabled={disconnect.isPending || start.isPending}
                   title="Grant calendar access again">
@@ -405,13 +406,18 @@ function GoogleSyncPanel() {
         </div>
       </div>
 
-      {(note || status?.lastError) && (
+      {(note || status?.lastError || (status?.errorCount ?? 0) > 0) && (
         <div style={{
           marginTop: 8, display: 'flex', alignItems: 'flex-start', gap: 6, fontSize: 10.5, lineHeight: 1.5,
-          color: (note?.kind === 'err' || (!note && status?.lastError)) ? 'hsl(var(--destructive))' : '#2e8f7b',
+          color: (note?.kind === 'err' || (!note && (status?.lastError || (status?.errorCount ?? 0) > 0))) ? 'hsl(var(--destructive))' : '#2e8f7b',
         }}>
           <AlertCircle size={12} style={{ marginTop: 1, flexShrink: 0, opacity: note?.kind === 'err' ? 1 : 0.5 }} />
-          <span>{note?.text ?? `Last sync issue: ${status?.lastError}`}</span>
+          <span>{
+            note?.text
+            ?? (status?.lastError
+              ? `Last sync issue: ${status.lastError}`
+              : `${status?.errorCount} entr${status?.errorCount === 1 ? 'y' : 'ies'} could not be sent to Google — click Reconnect and sign in again, then Sync now.`)
+          }</span>
         </div>
       )}
     </div>

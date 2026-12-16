@@ -30,7 +30,7 @@ import {
   getGetCaseQueryKey, getGetClientQueryKey, getGetDashboardQueryKey, getGetNotificationsQueryKey,
   getGetReportsAnalyticsQueryKey, getGetReportCollectionsQueryKey, getGetReportsSummaryQueryKey, getListCasesQueryKey, getListCaseDocumentsQueryKey, getListClientsQueryKey,
   getListSignatureRequestsQueryKey, getExportReportQueryKey, getListInvoicesQueryKey,
-  getGetSignatureRecordQueryKey, getPortalView, getSignatureDocument, getSignatureRequest, signSignatureRequest,
+  getGetSignatureRecordQueryKey, getGoogleIntegrationQueryKey, getPortalView, getSignatureDocument, getSignatureRequest, signSignatureRequest,
   useCommitImport, useCreateCase, useCreateClient, useCreateCourtDate, useCreateDocument, useCreateNote,
   useCreatePayment, useCreatePortalLink, useCreateSignatureRequest,
   useDeleteCase, useDeleteCaseNote, useDeleteClient, useDeleteCourtDate, useDeleteSignatureRequest,
@@ -1194,6 +1194,8 @@ function NewCase() {
       setSavingFiles('Saving the court date…');
       try {
         await courtDate.mutateAsync({ id: caseId, data: { date: firstCourtDate, time: firstCourtTime || undefined, court: txt(form.courtLocation), roomNumber: txt(form.courtRoomNumber) } });
+        // The court date is mirrored into the schedule on the server: refresh it now.
+        queryClient.invalidateQueries({ queryKey: ['/api/appointments'] });
       } catch {
         setSaveWarning('The case was saved, but the court date did not. Add it from the case page.');
       }
@@ -1737,6 +1739,7 @@ function CaseDetailPage() {
       }
       queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(id) });
       queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() });
+      queryClient.invalidateQueries({ queryKey: ['/api/appointments'] });
     })();
   }, [item]);
 
@@ -1747,6 +1750,10 @@ function CaseDetailPage() {
         queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(id) });
         queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() });
         queryClient.invalidateQueries({ queryKey: getListCasesQueryKey() });
+        // A court date is mirrored into the schedule (and pushed to Google when
+        // connected) on the server: refresh the calendar and its sync status now.
+        queryClient.invalidateQueries({ queryKey: ['/api/appointments'] });
+        queryClient.invalidateQueries({ queryKey: getGoogleIntegrationQueryKey() });
         setCourtForm(blankCourtForm());
         setShowCourtForm(false);
       },
@@ -1758,6 +1765,8 @@ function CaseDetailPage() {
       onSuccess: () => {
         queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(id) });
         queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() });
+        queryClient.invalidateQueries({ queryKey: ['/api/appointments'] });
+        queryClient.invalidateQueries({ queryKey: getGoogleIntegrationQueryKey() });
       },
     });
   };
