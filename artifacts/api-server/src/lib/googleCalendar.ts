@@ -260,13 +260,16 @@ export async function saveConnection(input: {
 
 // ─── Google HTTP ─────────────────────────────────────────────────────────────
 const GOOGLE_TIMEOUT_MS = 10_000;
+// The token endpoint normally answers in well under a second; a short cap keeps
+// a dead consent from burning the whole serverless request budget.
+const TOKEN_TIMEOUT_MS = 6_000;
 
 async function refreshAccessToken(conn: any): Promise<string> {
   const refreshToken = decryptToken(conn.refreshToken);
   const res = await fetch(GOOGLE_TOKEN_URL, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
-    signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS),
+    signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
     body: new URLSearchParams({
       client_id: clientId(),
       client_secret: clientSecret(),
@@ -645,6 +648,10 @@ async function pullFromGoogle(conn: any): Promise<{ pulled: number; updated: num
 
 /** Push everything that has never reached Google (first connect / retries). */
 async function pushPending(conn: any): Promise<number> {
+  // Prove the stored consent still works before touching a single row: a dead
+  // token fails every push the same way and would otherwise eat the request
+  // budget until the serverless function times out.
+  await accessTokenFor(conn);
   // Kept inside a request budget: a first connect on a real practice pushes
   // dozens of court dates, and one slow pass must not 504 the whole sync. The
   // next sync picks up whatever is left.
@@ -867,7 +874,10 @@ export async function runGoogleSync(tenantId: string) {
     );
     return { connected: true, pushed, ...pulled, ...primary, ...(note ? { error: note } : {}) };
   } catch (error: any) {
-    const message = String(error?.message ?? "Sync failed").slice(0, 400);
+    const raw = String(error?.message ?? "Sync failed").slice(0, 400);
+    const message = /token refresh failed|invalid_grant/i.test(raw)
+      ? "Google access expired — click Reconnect to sign in to Google again."
+      : raw;
     await CalendarConnectionModel.updateOne(
       { id: conn.id },
       { $set: { lastError: message, updatedAt: new Date() } },
