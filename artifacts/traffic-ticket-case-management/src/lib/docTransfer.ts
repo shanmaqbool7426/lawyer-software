@@ -88,6 +88,43 @@ export const readDocumentDataUrl = async (caseId: string, doc: { id: string; siz
   return readPieces(`/api/cases/${caseId}/documents/${doc.id}/data`);
 };
 
+/** Turn a data: URL into a Blob so phones and in-app browsers can show or save it. */
+export const dataUrlToBlob = (dataUrl: string): Blob => {
+  const comma = dataUrl.indexOf(",");
+  if (comma < 0) throw new Error("The file data could not be read. Please try again.");
+  const meta = dataUrl.slice(5, comma);
+  const mime = meta.split(";")[0] || "application/octet-stream";
+  const payload = dataUrl.slice(comma + 1);
+  if (!/;base64/i.test(meta)) {
+    return new Blob([decodeURIComponent(payload)], { type: mime });
+  }
+  const binary = atob(payload);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+};
+
+/**
+ * Save a data URL under its real file name. Browsers block top-level data:
+ * navigations and ignore the download attribute on them, so the bytes go
+ * through a blob URL and a real anchor in the document.
+ */
+export const downloadDataUrl = (dataUrl: string, filename: string): void => {
+  const blob = dataUrlToBlob(dataUrl);
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename || "document";
+  anchor.rel = "noopener";
+  anchor.style.display = "none";
+  document.body.appendChild(anchor);
+  anchor.click();
+  window.setTimeout(() => {
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  }, 4000);
+};
+
 /** The same, through a client's portal token. */
 export const readPortalDocumentDataUrl = async (token: string, doc: { id: string; size?: number | null }): Promise<string> => {
   if ((doc.size ?? 0) <= FULL_READ_BYTES) {

@@ -21,7 +21,7 @@ import { CaseDocuments } from '@/components/CaseDocuments';
 import { PdfPages } from '@/components/PdfPages';
 import { PaperworkPicker, type PaperDraft } from '@/components/PaperworkPicker';
 import { formatBytes, prepareChecked } from '@/lib/upload';
-import { readDocumentDataUrl, readPortalDocumentDataUrl, uploadDocument } from '@/lib/docTransfer';
+import { dataUrlToBlob, downloadDataUrl, readDocumentDataUrl, readPortalDocumentDataUrl, uploadDocument } from '@/lib/docTransfer';
 import { CATEGORY_LABEL, missingCategories } from '@/lib/caseFile';
 import {
   AreaChart, Area, BarChart, Bar, Cell, PieChart, Pie, Tooltip, ResponsiveContainer, XAxis, YAxis, CartesianGrid, Legend,
@@ -3117,7 +3117,7 @@ function ImportPage() {
 
 // ─── Public pages (token-authenticated, no sign-in) ───────────────────────────
 function PublicShell({ children }: { children: React.ReactNode }) {
-  return <div className="portal-page"><div className="portal-wrap">{children}<div className="portal-foot"><div className="brand-mark" style={{ width: 22, height: 22, fontSize: 9 }}>TT</div><div><strong>Docketline</strong> · Ontario traffic law</div></div></div></div>;
+  return <div className="portal-page"><div className="portal-wrap">{children}<div className="portal-foot"><div className="brand-mark" style={{ width: 22, height: 22, fontSize: 9 }}>BL</div><div><strong>Bridge Legal Services</strong> · Licensed Paralegal Representation · Ontario</div></div></div></div>;
 }
 
 function PortalPage() {
@@ -3132,14 +3132,54 @@ function PortalPage() {
     refetchInterval: 60000,
     refetchOnWindowFocus: true,
   });
-  const downloadDoc = async (doc: { id: string; name: string; size?: number | null }) => {
+  const [docView, setDocView] = useState<{ name: string; type: string; url: string } | null>(null);
+  const [docBusyId, setDocBusyId] = useState('');
+  const [docError, setDocError] = useState('');
+  const docUrlRef = useRef<string | null>(null);
+  const closeDocView = () => {
+    if (docUrlRef.current) URL.revokeObjectURL(docUrlRef.current);
+    docUrlRef.current = null;
+    setDocView(null);
+  };
+  useEffect(() => {
+    if (!docView) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') closeDocView(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [docView]);
+  useEffect(() => () => { if (docUrlRef.current) URL.revokeObjectURL(docUrlRef.current); }, []);
+  // Phones and in-app browsers refuse data: links, so the file is turned into
+  // a blob and shown in a viewer (with a real blob download as a backup).
+  const openDoc = async (doc: { id: string; name: string; type?: string | null; size?: number | null }) => {
+    setDocError('');
+    setDocBusyId(doc.id);
     try {
       const dataUrl = await readPortalDocumentDataUrl(token, doc);
-      const anchor = document.createElement('a');
-      anchor.href = dataUrl;
-      anchor.download = doc.name;
-      anchor.click();
-    } catch { /* download failed */ }
+      const blob = dataUrlToBlob(dataUrl);
+      const mime = (blob.type || doc.type || '').toLowerCase();
+      const isPdf = mime.includes('pdf') || /\.pdf$/i.test(doc.name || '');
+      const type = mime || (isPdf ? 'application/pdf' : 'application/octet-stream');
+      if (docUrlRef.current) URL.revokeObjectURL(docUrlRef.current);
+      const url = URL.createObjectURL(isPdf && !mime.includes('pdf') ? new Blob([blob], { type: 'application/pdf' }) : blob);
+      docUrlRef.current = url;
+      setDocView({ name: doc.name, type: isPdf ? 'application/pdf' : type, url });
+    } catch (err) {
+      setDocError(err instanceof Error && err.message ? err.message : 'The file could not be opened. Please try again.');
+    } finally {
+      setDocBusyId('');
+    }
+  };
+  const downloadDoc = async (doc: { id: string; name: string; size?: number | null }) => {
+    setDocError('');
+    setDocBusyId(doc.id);
+    try {
+      const dataUrl = await readPortalDocumentDataUrl(token, doc);
+      downloadDataUrl(dataUrl, doc.name);
+    } catch (err) {
+      setDocError(err instanceof Error && err.message ? err.message : 'The file could not be downloaded. Please try again.');
+    } finally {
+      setDocBusyId('');
+    }
   };
   if (portal.isLoading) return <PublicShell><div className="portal-card"><LoadingState rows={4} /></div></PublicShell>;
   if (portal.isError || !portal.data) return <PublicShell><div className="portal-card"><EmptyState title="This link is no longer active" copy="Ask your paralegal for a fresh portal link. Links can be revoked or rotated at any time." /></div></PublicShell>;
@@ -3354,17 +3394,27 @@ function PortalPage() {
                 ))}
               </div>
             )}
+            {docError && (
+              <div role="alert" data-testid="text-portal-doc-error" style={{ margin: '0 0 12px', padding: '10px 12px', borderRadius: 8, background: 'hsl(var(--destructive) / .08)', border: '1px solid hsl(var(--destructive) / .25)', color: 'hsl(var(--destructive))', fontSize: 12 }}>
+                {docError}
+              </div>
+            )}
             {c.documents.length > 0 && (
               <div className="portal-block">
                 <div className="portal-block-title"><FileText size={13} /> Documents</div>
                 {c.documents.map((doc) => (
-                  <button className="portal-line portal-doc" key={doc.id} data-testid={`button-portal-doc-${doc.id}`} onClick={() => downloadDoc(doc)}>
-                    <FileText size={13} />
-                    <span style={{ fontWeight: 700 }}>{doc.name}</span>
-                    <span className="muted" style={{ fontSize: 10 }}>{doc.category ? `${CATEGORY_LABEL[doc.category]} · ` : ''}{formatBytes(doc.size)}</span>
-                    {doc.category === 'confirmation' && <span className="pill pill-confirmed" style={{ whiteSpace: 'nowrap' }}>Court confirmation</span>}
-                    <Download size={13} style={{ marginLeft: 'auto', opacity: .5 }} />
-                  </button>
+                  <div className="portal-doc-row" key={doc.id} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <button className="portal-line portal-doc" style={{ flex: 1, minWidth: 0 }} data-testid={`button-portal-doc-${doc.id}`} disabled={docBusyId === doc.id} onClick={() => void openDoc(doc)}>
+                      {docBusyId === doc.id ? <Loader2 size={13} className="animate-spin" /> : <FileText size={13} />}
+                      <span style={{ fontWeight: 700 }}>{doc.name}</span>
+                      <span className="muted" style={{ fontSize: 10 }}>{doc.category ? `${CATEGORY_LABEL[doc.category]} · ` : ''}{formatBytes(doc.size)}</span>
+                      {doc.category === 'confirmation' && <span className="pill pill-confirmed" style={{ whiteSpace: 'nowrap' }}>Court confirmation</span>}
+                      <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 4, opacity: .7, fontSize: 11 }}>View</span>
+                    </button>
+                    <button type="button" className="portal-refresh" data-testid={`button-portal-doc-download-${doc.id}`} title={`Download ${doc.name}`} aria-label={`Download ${doc.name}`} disabled={docBusyId === doc.id} onClick={() => void downloadDoc(doc)}>
+                      <Download size={13} />
+                    </button>
+                  </div>
                 ))}
               </div>
             )}
@@ -3386,6 +3436,24 @@ function PortalPage() {
           This page refreshes itself — dates, invoices and receipts appear here as soon as our office records them. To change anything or arrange payment, reply to {data.firmName || 'your paralegal'} with your case number. Every payment is receipted here.
         </div>
       </div>
+      {docView && createPortal(
+        <div className="casefile-viewer" role="dialog" aria-modal="true" aria-label={docView.name} onClick={closeDocView} data-testid="dialog-portal-doc-viewer">
+          <div className="casefile-viewer-bar" onClick={(event) => event.stopPropagation()}>
+            <span>{docView.name}</span>
+            <a className="button casefile-viewer-link" href={docView.url} download={docView.name}>Download</a>
+            <a className="button casefile-viewer-link" href={docView.url} target="_blank" rel="noopener noreferrer">Open in new tab</a>
+            <button type="button" className="casefile-viewer-step" aria-label="Close" onClick={closeDocView}><X size={15} /></button>
+          </div>
+          <div className="casefile-viewer-body" onClick={(event) => event.stopPropagation()}>
+            {docView.type.startsWith('image/')
+              ? <img src={docView.url} alt={docView.name} />
+              : docView.type === 'application/pdf'
+                ? <PdfPages src={docView.url} />
+                : <div className="casefile-viewer-none">No preview for this file type. <a href={docView.url} download={docView.name}>Download it</a>.</div>}
+          </div>
+        </div>,
+        document.body,
+      )}
     </PublicShell>
   );
 }
