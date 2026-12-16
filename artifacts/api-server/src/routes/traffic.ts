@@ -126,7 +126,7 @@ import {
 import { randomToken } from "../lib/tenancy";
 import { firmDay, firmInstant, FIRM_TZ, utcDayStart } from "../lib/firmTime";
 import { DOCUMENT_CATEGORY_LABELS, documentCategoryOf, guessDocumentCategory } from "../lib/documents";
-import { isEmailConfigured, portalLinkEmailHtml, sendEmail, signatureRequestEmailHtml } from "../lib/email";
+import { FIRM_NAME, FIRM_SIGNATURE_TEXT, firmLogoUrl, isEmailConfigured, portalLinkEmailHtml, sendEmail, signatureRequestEmailHtml } from "../lib/email";
 import { mirrorCourtDate, removeCourtMirror, refreshCourtMirrorForCase, removeCourtMirrorsForCase } from "../lib/courtSchedule";
 import { buildSignedRetainerPdf } from "../lib/retainerPdf";
 import { fillRetainerTemplate, normalizeRetainerFields, type RetainerTemplateMeta } from "../lib/retainerTemplate";
@@ -1813,9 +1813,12 @@ router.post("/clients/:id/portal/email", async (req, res): Promise<void> => {
   if (to && isEmailConfigured()) {
     const result = await sendEmail({
       to,
-      subject: "Your case portal link — Docketline",
-      text: `Hello ${client.fullName},\n\nUse your private link to check case status, court dates, payments and documents:\n${url}\n\nThis link is personal to you — please don't forward it.`,
-      html: portalLinkEmailHtml(client.fullName, url),
+      subject: `Your case portal link — ${FIRM_NAME}`,
+      text: `Hello ${client.fullName},\n\nUse your private link to check case status, court dates, payments and documents:\n${url}\n\nThis link is personal to you — please don't forward it.\n\n${FIRM_SIGNATURE_TEXT}`,
+      html: portalLinkEmailHtml(client.fullName, url, {
+        firmName: FIRM_NAME,
+        logoUrl: firmLogoUrl(`${proto}://${host}`),
+      }),
     });
     emailed = result.ok;
   }
@@ -2356,11 +2359,11 @@ router.post("/cases/:id/signature-requests/:requestId/send", async (req, res): P
     OrganizationModel.findOne({ id: tenantId }).select("name").lean(),
     request.documentId ? DocumentModel.findOne({ id: request.documentId, tenantId }).select("name").lean() : null,
   ]);
-  const firmName = org?.name || "Our office";
+  const firmName = org?.name && !/^docketline/i.test(org.name) ? org.name : FIRM_NAME;
   const result = await sendEmail({
     to,
     subject: `${request.title} — signature requested`,
-    text: `Hello ${client?.fullName ?? "there"},\n\n${firmName} has prepared "${request.title}" for case #${caseItem.caseNumber} and needs your signature.\n\nOpen your private signing page:\n${link}\n\nThis link is personal to you — please don't forward it.`,
+    text: `Hello ${client?.fullName ?? "there"},\n\n${firmName} has prepared "${request.title}" for case #${caseItem.caseNumber} and needs your signature.\n\nOpen your private signing page:\n${link}\n\nThis link is personal to you — please don't forward it.\n\n${FIRM_SIGNATURE_TEXT}`,
     html: signatureRequestEmailHtml({
       clientName: client?.fullName ?? "there",
       firmName,
@@ -2369,6 +2372,7 @@ router.post("/cases/:id/signature-requests/:requestId/send", async (req, res): P
       ticketNumber: caseItem.ticketNumber ?? null,
       documentName: doc?.name ?? null,
       url: link,
+      logoUrl: firmLogoUrl(`${proto}://${host}`),
     }),
   });
   if (!result.ok) {

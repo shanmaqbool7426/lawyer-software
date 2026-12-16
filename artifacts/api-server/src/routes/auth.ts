@@ -15,7 +15,7 @@ import {
   setSessionCookie,
   verifyPassword,
 } from "../lib/auth";
-import { isEmailConfigured, passwordResetEmailHtml, sendEmail } from "../lib/email";
+import { FIRM_NAME, FIRM_SIGNATURE_TEXT, firmLogoUrl, isEmailConfigured, passwordResetEmailHtml, sendEmail } from "../lib/email";
 import { baseUrlFromRequest } from "../lib/googleCalendar";
 import { MODULE_KEYS } from "../lib/modules";
 import { logger } from "../lib/logger";
@@ -258,9 +258,14 @@ authRouter.post("/auth/forgot", async (req, res): Promise<void> => {
   const url = `${baseUrlFromRequest(req)}/reset-password?token=${encodeURIComponent(token)}`;
   const sent = await sendEmail({
     to: email,
-    subject: "Reset your Docketline password",
-    html: passwordResetEmailHtml({ name: user.name, url, expiresMinutes: RESET_TTL_MS / 60_000 }),
-    text: `Hello ${user.name},\n\nChoose a new password here (works once, expires in 60 minutes):\n${url}\n\nIf you did not ask for this, ignore this email.`,
+    subject: `Reset your ${FIRM_NAME} password`,
+    html: passwordResetEmailHtml({
+      name: user.name,
+      url,
+      expiresMinutes: RESET_TTL_MS / 60_000,
+      logoUrl: firmLogoUrl(baseUrlFromRequest(req)),
+    }),
+    text: `Hello ${user.name},\n\nChoose a new password here (works once, expires in 60 minutes):\n${url}\n\nIf you did not ask for this, ignore this email.\n\n${FIRM_SIGNATURE_TEXT}`,
   });
   if (!sent.ok) logger.warn({ reason: sent.reason, email }, "password reset email not sent");
 

@@ -25,7 +25,7 @@ import {
   UpdateInvoiceStatusParams,
   UpdateInvoiceStatusResponse,
 } from "@workspace/api-zod";
-import { isEmailConfigured, invoiceEmailHtml, sendEmail } from "../lib/email";
+import { FIRM_NAME, FIRM_SIGNATURE_TEXT, firmLogoUrl, isEmailConfigured, invoiceEmailHtml, sendEmail } from "../lib/email";
 import { getNextReceiptNumber, caseTotals } from "../lib/traffic";
 import { getNextInvoiceNumber } from "../lib/caseInvoice";
 
@@ -565,10 +565,9 @@ router.post("/invoices/:id/send", async (req, res): Promise<void> => {
   const portalUrl = `${proto}://${host}/portal/${token}`;
   // The invoice goes out under the firm's letterhead, not the software's name.
   // The seal is served from the app's own public folder.
-  const firmName = "Bridge Legal Services";
-  const appBase = (process.env.APP_BASE_URL || `${proto}://${host}`).replace(/\/+$/, "");
+  const firmName = FIRM_NAME;
   // The circular PNG: email clients drop border-radius, so the seal itself is round.
-  const logoUrl = `${appBase}/bridge-legal-seal.png`;
+  const logoUrl = firmLogoUrl(`${proto}://${host}`);
 
   const to = body.data.email?.trim() || client.email || null;
   let emailed = false;
@@ -583,7 +582,7 @@ router.post("/invoices/:id/send", async (req, res): Promise<void> => {
     const result = await sendEmail({
       to,
       subject: `${number} from ${firmName} — ${invoice.total.toFixed(2)} CAD due ${invoice.dueDate}`,
-      text: `Hello ${client.fullName},\n\nInvoice ${number} for $${invoice.total.toFixed(2)} CAD from ${firmName} is ready. Due date: ${invoice.dueDate}.\n\nView your file and documents here:\n${portalUrl}\n\nThis link is personal to you — please don't forward it.`,
+      text: `Hello ${client.fullName},\n\nInvoice ${number} for $${invoice.total.toFixed(2)} CAD from ${firmName} is ready. Due date: ${invoice.dueDate}.\n\nView your file and documents here:\n${portalUrl}\n\nThis link is personal to you — please don't forward it.\n\n${FIRM_SIGNATURE_TEXT}`,
       html: invoiceEmailHtml({
         clientName: client.fullName,
         invoiceNumber: number,
