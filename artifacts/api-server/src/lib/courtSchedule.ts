@@ -143,7 +143,7 @@ export async function removeCourtMirror(tenantId: string, courtDateId: string): 
  */
 export async function backfillCourtMirrors(tenantId: string, limit = 200): Promise<number> {
   const [courtDates, mirrors] = await Promise.all([
-    CourtDateModel.find({ tenantId }).select("id caseId date").sort({ date: -1 }).limit(limit * 4).lean(),
+    CourtDateModel.find({ tenantId }).select("id caseId date time").sort({ date: -1 }).limit(limit * 4).lean(),
     AppointmentModel.find({ tenantId, courtDateId: { $ne: null } })
       .select("courtDateId startAt")
       .lean(),
@@ -161,13 +161,17 @@ export async function backfillCourtMirrors(tenantId: string, limit = 200): Promi
   const aliveIds = new Set(alive.map((c: any) => c.id));
 
   const mirrored = new Map<string, any>(mirrors.map((m: any) => [m.courtDateId, m.startAt]));
+  // A timed appearance is mirrored at the office wall-clock instant, not at UTC
+  // midnight: compare against the same instant or every timed date looks drifted
+  // and gets re-pushed on every sync.
+  const expectedStart = (c: any) => (c.time ? firmInstant(c.date, c.time) : dayStart(c.date)).getTime();
   const live = courtDates.filter((c: any) => aliveIds.has(c.caseId));
   const missing = live.filter((c: any) => !mirrored.has(c.id)).slice(0, limit);
   const drifted = live
     .filter(
       (c: any) =>
         mirrored.has(c.id) &&
-        new Date(mirrored.get(c.id)).getTime() !== dayStart(c.date).getTime(),
+        new Date(mirrored.get(c.id)).getTime() !== expectedStart(c),
     )
     .slice(0, limit);
   const todo = [...missing, ...drifted];
