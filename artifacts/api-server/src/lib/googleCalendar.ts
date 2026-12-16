@@ -655,7 +655,7 @@ async function pushPending(conn: any): Promise<number> {
   // Kept inside a request budget: a first connect on a real practice pushes
   // dozens of court dates, and one slow pass must not 504 the whole sync. The
   // next sync picks up whatever is left.
-  const deadline = Date.now() + 18_000;
+  const deadline = Date.now() + 20_000;
   const pending: any[] = await AppointmentModel.find({
     tenantId: conn.tenantId,
     isDeleted: { $ne: true },
@@ -667,21 +667,25 @@ async function pushPending(conn: any): Promise<number> {
     .limit(120)
     .lean();
 
+  // A few at a time: the first sync on a busy register would otherwise crawl
+  // through the request budget one event per round trip.
   let pushed = 0;
-  let failed = 0;
-  for (const appt of pending) {
-    if (Date.now() > deadline) break;
-    const ok = await pushAppointment(conn.tenantId, appt.id);
-    if (ok) {
-      pushed += 1;
-      failed = 0;
-    } else {
-      failed += 1;
-      // A dead consent fails every row the same way: stop early instead of
-      // grinding through the whole register.
-      if (failed >= 5) break;
+  let next = 0;
+  let stop = false;
+  const worker = async () => {
+    while (!stop) {
+      if (Date.now() > deadline) {
+        stop = true;
+        return;
+      }
+      const index = next;
+      next += 1;
+      if (index >= pending.length) return;
+      const ok = await pushAppointment(conn.tenantId, pending[index].id);
+      if (ok) pushed += 1;
     }
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(6, pending.length) }, () => worker()));
   return pushed;
 }
 
