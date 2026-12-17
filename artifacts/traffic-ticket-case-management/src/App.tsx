@@ -3559,15 +3559,17 @@ function SignPage() {
                 <div className="sign-doc-bar">
                   <span className="sign-doc-name"><FileText size={13} /> {data.documentName || 'Attached document'}</span>
                   {data.documentSize ? <span className="mono">{formatBytes(data.documentSize)}</span> : null}
-                  {docUrl && (
-                    <a className="button button-ghost" style={{ marginLeft: 'auto', minHeight: 24, padding: '0 8px', fontSize: 11 }} href={docUrl} target="_blank" rel="noreferrer" data-testid="link-open-sign-document"><ExternalLink size={12} /> Open</a>
+                  {docQuery.data?.dataUrl && (
+                    <button type="button" className="button button-ghost" style={{ marginLeft: 'auto', minHeight: 24, padding: '0 8px', fontSize: 11 }} onClick={() => downloadDataUrl(docQuery.data?.dataUrl ?? '', data.documentName || 'document')} data-testid="link-open-sign-document"><Download size={12} /> Download</button>
                   )}
                 </div>
                 {docQuery.isLoading ? (
                   <div style={{ padding: 18 }}><LoadingState rows={3} /></div>
                 ) : docUrl ? (
                   isPdf ? (
-                    <iframe className="sign-doc-frame" src={`${docUrl}#view=FitH&zoom=page-width`} title={data.documentName || 'Document'} data-testid="frame-sign-document" />
+                    <div className="sign-doc-view" data-testid="frame-sign-document">
+                      <PdfPages src={docUrl} />
+                    </div>
                   ) : (
                     <img className="sign-doc-image" src={docUrl} alt={data.documentName || 'Document'} data-testid="image-sign-document" />
                   )
