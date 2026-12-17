@@ -1496,12 +1496,23 @@ function CaseDetailPage() {
   const [savingSignature, setSavingSignature] = useState(false);
   const [signatureNotice, setSignatureNotice] = useState('');
   const [signatureName, setSignatureName] = useState('');
-  const loadSavedSignatures = async () => {
+  const loadSavedSignatures = async (preferredName?: string) => {
     try {
       const res = await fetch(`${basePath}/api/signatures`, { credentials: 'same-origin', headers: { accept: 'application/json' } });
       if (!res.ok) return;
       const data = (await res.json().catch(() => ({}))) as { data?: SavedSignature[] };
-      setSavedSignatures(Array.isArray(data.data) ? data.data : []);
+      const list = Array.isArray(data.data) ? data.data : [];
+      setSavedSignatures(list);
+      // Signed by the authorized paralegal by default: their saved signature is
+      // pre-selected so a retainer is never generated with a blank line.
+      const wanted = (preferredName ?? '').trim().toLowerCase();
+      const match = wanted ? list.find((sig) => sig.name.trim().toLowerCase() === wanted) : undefined;
+      if (match) {
+        setSelectedSignatureId(match.id);
+        setLawyerSignature(match.dataUrl);
+        setRetainerPadKey((key) => key + 1);
+        setSignatureNotice(`Using saved signature — ${match.name}.`);
+      }
     } catch {
       // Saved signatures are a convenience; drawing on the pad still works.
     }
@@ -1631,7 +1642,8 @@ function CaseDetailPage() {
     }));
   };
   const useRetainerTemplate = () => {
-    setRetainerFields(buildRetainerDefaults());
+    const defaults = buildRetainerDefaults();
+    setRetainerFields(defaults);
     setLawyerSignature(null);
     setSelectedSignatureId('');
     setSignatureNotice('');
@@ -1640,7 +1652,7 @@ function CaseDetailPage() {
     setRetainerError('');
     setShowRetainer(true);
     setShowSigForm(true);
-    void loadSavedSignatures();
+    void loadSavedSignatures(defaults.paralegalName);
     setSigForm((current) => ({
       title: current.title.trim() || 'Retainer agreement',
       documentId: current.documentId,

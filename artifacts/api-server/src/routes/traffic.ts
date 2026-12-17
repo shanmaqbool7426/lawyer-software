@@ -2016,6 +2016,18 @@ async function documentForSignatureRequest(
   return retainerDocumentFor(request.tenantId, request.caseId, withData);
 }
 
+// A retainer is signed by the authorized paralegal by default: when the office
+// does not draw or pick a signature, the saved signature in their name is
+// stamped instead of leaving the line blank.
+const normalizeSignatureName = (name: string | null | undefined) => (name ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+const savedSignatureFor = async (tenantId: string, name: string | null | undefined): Promise<string | null> => {
+  const wanted = normalizeSignatureName(name);
+  if (!wanted) return null;
+  const signatures = await SavedSignatureModel.find({ tenantId }).sort({ createdAt: -1 }).lean();
+  const match = signatures.find((sig) => normalizeSignatureName(sig.name) === wanted) ?? null;
+  return match && SIGNATURE_DATA_RE.test(match.dataUrl) ? match.dataUrl : null;
+};
+
 // Preparing the firm's retainer agreement from a case: the office checks the
 // fields (pre-filled from the file, editable for anything the file lacks),
 // signs as the authorized paralegal, and the filled page is filed under
@@ -2054,6 +2066,9 @@ router.post("/cases/:id/retainer", async (req, res): Promise<void> => {
       return;
     }
     lawyerSignatureDataUrl = body.lawyerSignatureDataUrl;
+  }
+  if (!lawyerSignatureDataUrl) {
+    lawyerSignatureDataUrl = await savedSignatureFor(tenantId, fields.paralegalName);
   }
   let pdf: Uint8Array;
   try {
@@ -2742,15 +2757,36 @@ publicRouter.get("/sign/:token/document", async (req, res): Promise<void> => {
     res.status(404).json({ error: "No document attached to this request" });
     return;
   }
+  // Retainers filed before the paralegal signature became automatic still carry
+  // the blank line; stamp the saved signature on the way out so the client
+  // always reads the signed page.
+  let dataUrl = doc.dataUrl;
+  let size = doc.size;
+  const meta = doc.meta;
+  if (meta?.kind === "retainer-template" && meta.fields && !meta.lawyerSignatureDataUrl) {
+    const saved = await savedSignatureFor(request.tenantId, meta.fields.paralegalName);
+    if (saved) {
+      try {
+        const pdf = await fillRetainerTemplate({
+          fields: meta.fields,
+          lawyerSignatureDataUrl: saved,
+        });
+        dataUrl = `data:application/pdf;base64,${Buffer.from(pdf).toString("base64")}`;
+        size = pdf.byteLength;
+      } catch (error) {
+        logger.error({ err: error, documentId: doc.id }, "could not stamp the saved paralegal signature on a retainer");
+      }
+    }
+  }
   res.json(
     GetSignatureDocumentResponse.parse({
       id: doc.id,
       caseId: doc.caseId,
       name: doc.name,
       type: doc.type ?? null,
-      size: doc.size,
+      size,
       uploadedAt: doc.uploadedAt,
-      dataUrl: doc.dataUrl,
+      dataUrl,
     }),
   );
 });
@@ -2816,9 +2852,12 @@ publicRouter.post("/sign/:token", async (req, res): Promise<void> => {
     // signature on the "SIGNATURE OF THE CLIENT" line before certifying it.
     if (sourceDoc?.meta?.kind === "retainer-template" && sourceDoc.meta.fields) {
       try {
+        const lawyerSignatureDataUrl =
+          sourceDoc.meta.lawyerSignatureDataUrl ??
+          (await savedSignatureFor(request.tenantId, sourceDoc.meta.fields.paralegalName));
         sourceBytes = await fillRetainerTemplate({
           fields: sourceDoc.meta.fields,
-          lawyerSignatureDataUrl: sourceDoc.meta.lawyerSignatureDataUrl ?? null,
+          lawyerSignatureDataUrl,
           clientSignatureDataUrl: parsed.data.signatureData,
         });
       } catch (error) {
