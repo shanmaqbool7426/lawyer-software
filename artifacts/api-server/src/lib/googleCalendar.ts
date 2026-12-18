@@ -507,13 +507,20 @@ function eventWindow() {
   return { timeMin, timeMax };
 }
 
+// One round trip per chunk: a sync that walked hundreds of events one MongoDB
+// call at a time outlived the serverless request budget and 504'd.
+async function bulkWriteChunks(ops: any[], chunkSize = 400) {
+  for (let index = 0; index < ops.length; index += chunkSize) {
+    await AppointmentModel.bulkWrite(ops.slice(index, index + chunkSize), { ordered: false });
+  }
+}
+
 async function pullFromGoogle(conn: any): Promise<{ pulled: number; updated: number }> {
   const calendarId = await ensureCalendar(conn);
   let pageToken: string | undefined;
   let syncToken: string | undefined = conn.syncToken || undefined;
   let nextSyncToken: string | undefined;
-  let pulled = 0;
-  let updated = 0;
+  const events: any[] = [];
 
   for (let page = 0; page < 10; page += 1) {
     const params = new URLSearchParams({
@@ -538,6 +545,9 @@ async function pullFromGoogle(conn: any): Promise<{ pulled: number; updated: num
       await CalendarConnectionModel.updateOne({ id: conn.id }, { $set: { syncToken: null } });
       conn.syncToken = null;
       syncToken = undefined;
+      nextSyncToken = undefined;
+      pageToken = undefined;
+      events.length = 0;
       continue;
     }
     if (!res.ok) {
@@ -545,98 +555,138 @@ async function pullFromGoogle(conn: any): Promise<{ pulled: number; updated: num
       throw new Error(`Google Calendar pull failed (${res.status}): ${text.slice(0, 300)}`);
     }
     const json: any = await res.json();
-    for (const event of json.items ?? []) {
-      const marker = event?.extendedProperties?.private?.docketlineId as string | undefined;
-      if (marker) {
-        const appt: any = await AppointmentModel.findOne({ id: marker, tenantId: conn.tenantId }).lean();
-        if (!appt) {
-          // Orphan: the row is gone (typically an ephemeral local database was
-          // reset) while the event lingers. Delete it so a reconnect cannot
-          // stack a duplicate next to it.
-          await googleFetch(
-            conn,
-            `/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(event.id)}`,
-            { method: "DELETE" },
-          ).catch(() => undefined);
-          continue;
-        }
-        if (event.status === "cancelled") {
-          if (appt.status !== "cancelled") {
-            await markSync(appt.id, conn.tenantId, { status: "cancelled", googleSyncedAt: new Date(), updatedAt: new Date() });
-            updated += 1;
-          }
-          continue;
-        }
-        const eventUpdated = new Date(event.updated).getTime();
-        const localUpdated = new Date(appt.updatedAt).getTime();
-        if (Number.isFinite(eventUpdated) && eventUpdated <= localUpdated) continue;
+    events.push(...(json.items ?? []));
+    pageToken = json.nextPageToken;
+    if (json.nextSyncToken) nextSyncToken = json.nextSyncToken;
+    if (!pageToken) break;
+  }
 
-        // A court-date mirror is a projection of the case file: its content is
-        // owned by Docketline, so only the sync timestamp is refreshed.
-        if (appt.courtDateId) {
-          await markSync(appt.id, conn.tenantId, { googleSyncedAt: new Date() });
-          continue;
-        }
+  let pulled = 0;
+  let updated = 0;
+  const now = new Date();
+  const ops: any[] = [];
+  const orphanEventIds: string[] = [];
+  const createdLocal: { eventId: string; id: string }[] = [];
+  const markerIds = events
+    .map((event) => event?.extendedProperties?.private?.docketlineId as string | undefined)
+    .filter((id): id is string => !!id);
+  const appts: any[] = markerIds.length
+    ? await AppointmentModel.find({ tenantId: conn.tenantId, id: { $in: markerIds } }).lean()
+    : [];
+  const apptById = new Map(appts.map((appt) => [appt.id, appt]));
 
-        const start = event.start?.date ? allDayDate(event.start.date) : new Date(event.start?.dateTime);
-        const end = event.end?.date ? allDayDate(event.end.date) : new Date(event.end?.dateTime);
-        if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) continue;
-        await markSync(appt.id, conn.tenantId, {
-          title: event.summary?.trim() || appt.title,
+  for (const event of events) {
+    const marker = event?.extendedProperties?.private?.docketlineId as string | undefined;
+    if (marker) {
+      const appt: any = apptById.get(marker);
+      if (!appt) {
+        // Orphan: the row is gone (typically an ephemeral local database was
+        // reset) while the event lingers. Delete it so a reconnect cannot
+        // stack a duplicate next to it.
+        if (event.id) orphanEventIds.push(event.id);
+        continue;
+      }
+      if (event.status === "cancelled") {
+        if (appt.status !== "cancelled") {
+          ops.push({
+            updateOne: {
+              filter: { id: appt.id },
+              update: { $set: { status: "cancelled", googleSyncedAt: now, updatedAt: now } },
+            },
+          });
+          updated += 1;
+        }
+        continue;
+      }
+      const eventUpdated = new Date(event.updated).getTime();
+      const localUpdated = new Date(appt.updatedAt).getTime();
+      if (Number.isFinite(eventUpdated) && eventUpdated <= localUpdated) continue;
+
+      // A court-date mirror is a projection of the case file: its content is
+      // owned by Docketline, so only the sync timestamp is refreshed.
+      if (appt.courtDateId) {
+        ops.push({ updateOne: { filter: { id: appt.id }, update: { $set: { googleSyncedAt: now } } } });
+        continue;
+      }
+
+      const start = event.start?.date ? allDayDate(event.start.date) : new Date(event.start?.dateTime);
+      const end = event.end?.date ? allDayDate(event.end.date) : new Date(event.end?.dateTime);
+      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) continue;
+      ops.push({
+        updateOne: {
+          filter: { id: appt.id },
+          update: {
+            $set: {
+              title: event.summary?.trim() || appt.title,
+              startAt: start,
+              endAt: end,
+              allDay: !!event.start?.date,
+              location: event.location ?? null,
+              notes: event.description ?? null,
+              googleSyncedAt: now,
+              updatedAt: now,
+            },
+          },
+        },
+      });
+      updated += 1;
+      continue;
+    }
+
+    // An event the lawyer created directly inside the Docketline calendar.
+    if (event.status === "cancelled") continue;
+    const startRaw = event.start?.dateTime ?? (event.start?.date ? `${event.start.date}T00:00:00.000Z` : null);
+    const endRaw = event.end?.dateTime ?? (event.end?.date ? `${event.end.date}T00:00:00.000Z` : null);
+    if (!startRaw || !endRaw) continue;
+    const start = new Date(startRaw);
+    const end = new Date(endRaw);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) continue;
+
+    const id = randomUUID();
+    ops.push({
+      insertOne: {
+        document: {
+          id,
+          tenantId: conn.tenantId,
+          clientId: null,
+          caseId: null,
+          title: event.summary?.trim() || "Google Calendar event",
+          type: "Other",
           startAt: start,
           endAt: end,
           allDay: !!event.start?.date,
           location: event.location ?? null,
           notes: event.description ?? null,
-          googleSyncedAt: new Date(),
-          updatedAt: new Date(),
-        });
-        updated += 1;
-        continue;
-      }
-
-      // An event the lawyer created directly inside the Docketline calendar.
-      if (event.status === "cancelled") continue;
-      const startRaw = event.start?.dateTime ?? (event.start?.date ? `${event.start.date}T00:00:00.000Z` : null);
-      const endRaw = event.end?.dateTime ?? (event.end?.date ? `${event.end.date}T00:00:00.000Z` : null);
-      if (!startRaw || !endRaw) continue;
-      const start = new Date(startRaw);
-      const end = new Date(endRaw);
-      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) continue;
-
-      const created: any = await AppointmentModel.create({
-        id: randomUUID(),
-        tenantId: conn.tenantId,
-        clientId: null,
-        caseId: null,
-        title: event.summary?.trim() || "Google Calendar event",
-        type: "Other",
-        startAt: start,
-        endAt: end,
-        allDay: !!event.start?.date,
-        location: event.location ?? null,
-        notes: event.description ?? null,
-        status: "scheduled",
-        googleEventId: event.id,
-        googleSyncedAt: new Date(),
-      });
-      // Tag it so the next incremental pull maps it back to this row.
-      await googleFetch(
-        conn,
-        `/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(event.id)}?sendUpdates=none`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({
-            extendedProperties: { private: { docketlineId: created.id, docketlineKind: "appointment" } },
-          }),
+          status: "scheduled",
+          googleEventId: event.id,
+          googleSyncedAt: now,
         },
-      ).catch(() => undefined);
-      pulled += 1;
-    }
+      },
+    });
+    createdLocal.push({ eventId: event.id, id });
+    pulled += 1;
+  }
 
-    pageToken = json.nextPageToken;
-    if (json.nextSyncToken) nextSyncToken = json.nextSyncToken;
-    if (!pageToken) break;
+  if (ops.length) await bulkWriteChunks(ops);
+  for (const eventId of orphanEventIds) {
+    await googleFetch(
+      conn,
+      `/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`,
+      { method: "DELETE" },
+    ).catch(() => undefined);
+  }
+  // Tag the imported rows so the next incremental pull maps them back.
+  for (const row of createdLocal) {
+    await googleFetch(
+      conn,
+      `/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(row.eventId)}?sendUpdates=none`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          extendedProperties: { private: { docketlineId: row.id, docketlineKind: "appointment" } },
+        }),
+      },
+    ).catch(() => undefined);
   }
 
   if (nextSyncToken) {
@@ -739,7 +789,7 @@ async function importFromPrimary(conn: any): Promise<{ imported: number; removed
   const timeMin = new Date(Date.now() - 45 * 86400000);
   const timeMax = new Date(Date.now() + 365 * 86400000);
   const seen: string[] = [];
-  let imported = 0;
+  const events: any[] = [];
   let pageToken: string | undefined;
 
   for (let page = 0; page < 5; page += 1) {
@@ -753,69 +803,89 @@ async function importFromPrimary(conn: any): Promise<{ imported: number; removed
     if (pageToken) params.set("pageToken", pageToken);
 
     const json: any = await googleJson(conn, `/calendars/primary/events?${params.toString()}`);
-
     for (const event of json.items ?? []) {
       if (event.status === "cancelled") continue;
       // Our own bookings already live in the Docketline calendar.
       if (event?.extendedProperties?.private?.docketlineId) continue;
-
       const startRaw = event.start?.dateTime ?? (event.start?.date ? `${event.start.date}T00:00:00.000Z` : null);
       const endRaw = event.end?.dateTime ?? (event.end?.date ? `${event.end.date}T00:00:00.000Z` : null);
-      if (!startRaw || !endRaw) continue;
+      if (!event.id || !startRaw || !endRaw) continue;
       const startAt = new Date(startRaw);
       const endAt = new Date(endRaw);
       if (Number.isNaN(startAt.getTime()) || Number.isNaN(endAt.getTime())) continue;
       seen.push(event.id);
-
-      const fields = {
-        title: event.summary?.trim() || "(no title)",
-        type: guessType(event.summary ?? ""),
-        startAt,
-        endAt,
-        allDay: !!event.start?.date,
-        location: event.location ?? null,
-        notes: event.description ?? null,
-        googleSyncedAt: new Date(),
-        updatedAt: new Date(),
-      };
-
-      const existing: any = await AppointmentModel.findOne({
-        tenantId: conn.tenantId,
-        externalSource: EXTERNAL_SOURCE_PRIMARY,
-        googleEventId: event.id,
-      }).lean();
-
-      if (!existing) {
-        await AppointmentModel.create({
-          id: randomUUID(),
-          tenantId: conn.tenantId,
-          clientId: null,
-          caseId: null,
-          status: "confirmed",
-          externalSource: EXTERNAL_SOURCE_PRIMARY,
-          googleEventId: event.id,
-          ...fields,
-        });
-        imported += 1;
-        continue;
-      }
-
-      const moved = new Date(existing.startAt).getTime() !== startAt.getTime()
-        || new Date(existing.endAt).getTime() !== endAt.getTime()
-        || existing.title !== fields.title
-        || existing.type !== fields.type
-        || Boolean(existing.allDay) !== fields.allDay
-        || existing.isDeleted;
-      await AppointmentModel.updateOne(
-        { id: existing.id },
-        { $set: moved ? { ...fields, isDeleted: false } : { googleSyncedAt: fields.googleSyncedAt } },
-      );
-      if (moved) imported += 1;
+      events.push({ event, startAt, endAt });
     }
 
     pageToken = json.nextPageToken;
     if (!pageToken) break;
   }
+
+  // One read and a bulk write instead of two MongoDB round trips per event: a
+  // busy personal calendar otherwise outlived the serverless sync budget.
+  const existingRows: any[] = await AppointmentModel.find({
+    tenantId: conn.tenantId,
+    externalSource: EXTERNAL_SOURCE_PRIMARY,
+  })
+    .select("id googleEventId title type startAt endAt allDay isDeleted")
+    .lean();
+  const byEventId = new Map(
+    existingRows.filter((row) => row.googleEventId).map((row) => [row.googleEventId, row]),
+  );
+
+  let imported = 0;
+  const now = new Date();
+  const ops: any[] = [];
+
+  for (const { event, startAt, endAt } of events) {
+    const fields = {
+      title: event.summary?.trim() || "(no title)",
+      type: guessType(event.summary ?? ""),
+      startAt,
+      endAt,
+      allDay: !!event.start?.date,
+      location: event.location ?? null,
+      notes: event.description ?? null,
+      googleSyncedAt: now,
+      updatedAt: now,
+    };
+
+    const existing: any = byEventId.get(event.id);
+    if (!existing) {
+      ops.push({
+        insertOne: {
+          document: {
+            id: randomUUID(),
+            tenantId: conn.tenantId,
+            clientId: null,
+            caseId: null,
+            status: "confirmed",
+            externalSource: EXTERNAL_SOURCE_PRIMARY,
+            googleEventId: event.id,
+            ...fields,
+          },
+        },
+      });
+      imported += 1;
+      continue;
+    }
+
+    const moved = new Date(existing.startAt).getTime() !== startAt.getTime()
+      || new Date(existing.endAt).getTime() !== endAt.getTime()
+      || existing.title !== fields.title
+      || existing.type !== fields.type
+      || Boolean(existing.allDay) !== fields.allDay
+      || existing.isDeleted;
+    ops.push({
+      updateOne: {
+        filter: { id: existing.id },
+        update: { $set: moved ? { ...fields, isDeleted: false } : { googleSyncedAt: fields.googleSyncedAt } },
+      },
+    });
+    if (moved) imported += 1;
+  }
+
+  if (ops.length) await bulkWriteChunks(ops);
 
   // Anything Google no longer returns within the window was deleted or moved.
   const gone = await AppointmentModel.updateMany(
