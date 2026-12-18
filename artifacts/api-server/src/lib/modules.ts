@@ -8,7 +8,6 @@ export const MODULES = [
   { key: "invoices", label: "Invoices" },
   { key: "expenses", label: "Expenses" },
   { key: "appointments", label: "Appointments" },
-  { key: "conflicts", label: "Conflict Check" },
   { key: "reports", label: "Reports" },
   { key: "imports", label: "Import legacy" },
 ] as const;
@@ -31,7 +30,6 @@ const PREFIX_MODULES: Record<string, ModuleKey> = {
   invoices: "invoices",
   expenses: "expenses",
   appointments: "appointments",
-  "conflict-check": "conflicts",
   reports: "reports",
   imports: "imports",
 };

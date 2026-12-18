@@ -130,6 +130,7 @@ import { FIRM_NAME, FIRM_SIGNATURE_TEXT, firmLogoUrl, isEmailConfigured, portalL
 import { mirrorCourtDate, removeCourtMirror, refreshCourtMirrorForCase, removeCourtMirrorsForCase } from "../lib/courtSchedule";
 import { buildSignedRetainerPdf } from "../lib/retainerPdf";
 import { fillRetainerTemplate, normalizeRetainerFields, type RetainerTemplateMeta } from "../lib/retainerTemplate";
+import { fillPoaReopeningForm, normalizePoaReopeningFields, type PoaReopeningMeta } from "../lib/poaReopeningForm";
 import { invoiceForCasePayment, reconcileCaseInvoice } from "../lib/caseInvoice";
 import { logger } from "../lib/logger";
 
@@ -1985,7 +1986,7 @@ type SignatureDocSummary = {
   category?: string | null;
   uploadedAt: Date;
   dataUrl?: string;
-  meta?: RetainerTemplateMeta | null;
+  meta?: RetainerTemplateMeta | PoaReopeningMeta | null;
 };
 
 const DOC_SIGN_FIELDS = `${DOC_SUMMARY_FIELDS} dataUrl meta`;
@@ -2102,6 +2103,117 @@ router.post("/cases/:id/retainer", async (req, res): Promise<void> => {
     tenantId,
     caseItem.id,
     `Retainer agreement prepared from template${fields.paralegalName ? ` — signed by ${fields.paralegalName}` : ""}. Client signature requested next.`,
+    author,
+  );
+  res.status(201).json(plainDocument(doc.toObject() as any));
+});
+
+// Preparing a reopening application (Form 102.1, Early Resolution) from a case:
+// the office fills the court form, files the PDF on the case, and can send it
+// straight out for the client's signature on the defendant line.
+router.post("/cases/:id/reopening-form", async (req, res): Promise<void> => {
+  const tenantId = tenantOf(res);
+  const caseId = String(req.params.id ?? "");
+  const caseItem = await CaseModel.findOne({ id: caseId, tenantId, isDeleted: { $ne: true } }).lean();
+  if (!caseItem) {
+    res.status(404).json({ error: "Case not found" });
+    return;
+  }
+  const client = await ClientModel.findOne({ id: caseItem.clientId, tenantId }).lean();
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const rawFields = (body.fields && typeof body.fields === "object" ? body.fields : body) as Partial<
+    Record<string, unknown>
+  >;
+  const todayKey = firmDay(new Date());
+  const [todayYear, todayMonthKey, todayDay] = todayKey.split("-").map((part) => Number(part));
+  const todayMonth = new Intl.DateTimeFormat("en-CA", { month: "long", timeZone: "UTC" }).format(
+    new Date(Date.UTC(todayYear, (todayMonthKey || 1) - 1, 1)),
+  );
+  const pickText = (value: unknown, fallback: string) =>
+    typeof value === "string" && value.trim() ? value : fallback;
+  const fields = normalizePoaReopeningFields({
+    ...rawFields,
+    clientName: pickText(rawFields.clientName, client?.fullName || ""),
+    phone: pickText(rawFields.phone, client?.phone || ""),
+    email: pickText(rawFields.email, client?.email || ""),
+    offenceDescription: pickText(rawFields.offenceDescription, caseItem.offenceDescription || ""),
+    fileNumber: pickText(rawFields.fileNumber, caseItem.courtFileNumber || caseItem.ticketNumber || ""),
+    offenceDate: pickText(rawFields.offenceDate, caseItem.offenceDate ? String(caseItem.offenceDate).slice(0, 10) : ""),
+    swornAt: pickText(rawFields.swornAt, "Etobicoke"),
+    swornDay: pickText(rawFields.swornDay, String(todayDay)),
+    swornMonth: pickText(rawFields.swornMonth, todayMonth),
+    swornYear: pickText(rawFields.swornYear, String(todayYear)),
+  });
+  const missing = !fields.clientName
+    ? "The client's name is required."
+    : !fields.offenceDescription
+      ? "The offence description is required (item 1)."
+      : !fields.fileNumber
+        ? "The file number is required (item 1)."
+        : !fields.convictionDate
+          ? "The conviction date is required (item 1)."
+          : fields.ground === "a" && !fields.aAttempt
+            ? "Choose whether the client will dispute the charge at trial or attend an early resolution meeting (item 2(a))."
+            : fields.ground === "b" && !fields.bNotice
+              ? "Choose which notice or document the client did not receive (item 2(b))."
+              : fields.ground === "b" && !fields.bOption
+                ? "Choose early resolution or trial (item 2(b))."
+                : !fields.attentionDay || !fields.attentionMonth || !fields.attentionYear
+                  ? "Enter the date the conviction first came to the client's attention (item 3)."
+                  : !fields.swornAt || !fields.swornDay || !fields.swornMonth || !fields.swornYear
+                    ? "Enter where and when the application was sworn or affirmed."
+                    : "";
+  if (missing) {
+    res.status(400).json({ error: missing });
+    return;
+  }
+  let pdf: Uint8Array;
+  try {
+    pdf = await fillPoaReopeningForm({ fields });
+  } catch (error) {
+    logger.error({ err: error, caseId }, "could not build the reopening form");
+    res.status(500).json({ error: "The reopening form PDF could not be generated. Try again." });
+    return;
+  }
+  const author = memberName(res);
+  const name = `Reopening application (Form 102.1) — ${fields.clientName}.pdf`.slice(0, 200);
+  const meta: PoaReopeningMeta = {
+    kind: "poa-reopening",
+    fields,
+    createdAt: new Date().toISOString(),
+  };
+  const dataUrl = `data:application/pdf;base64,${Buffer.from(pdf).toString("base64")}`;
+  // Re-saving the form replaces the earlier draft in place, so a signing link
+  // already pointing at it keeps working.
+  const existing = await DocumentModel.findOne({ tenantId, caseId: caseItem.id, "meta.kind": "poa-reopening" });
+  if (existing) {
+    existing.name = name;
+    existing.type = "application/pdf";
+    existing.size = pdf.byteLength;
+    existing.dataUrl = dataUrl;
+    existing.category = "filing";
+    existing.uploadedBy = author;
+    existing.meta = meta;
+    await existing.save();
+    res.json(plainDocument(existing.toObject() as any));
+    return;
+  }
+  const doc = await DocumentModel.create({
+    id: randomUUID(),
+    tenantId,
+    caseId: caseItem.id,
+    name,
+    type: "application/pdf",
+    size: pdf.byteLength,
+    dataUrl,
+    category: "filing",
+    uploadedBy: author,
+    meta,
+  });
+  await addNote(
+    tenantId,
+    caseItem.id,
+    `Reopening application (Form 102.1) prepared for ${fields.clientName}. Client signature requested next.`,
     author,
   );
   res.status(201).json(plainDocument(doc.toObject() as any));
@@ -2864,12 +2976,31 @@ publicRouter.post("/sign/:token", async (req, res): Promise<void> => {
         logger.error({ err: error, requestId: request.id }, "could not stamp the client signature on the retainer template");
       }
     }
+    // A reopening application (Form 102.1) is rebuilt with the defendant's
+    // drawn signature on the signature line, and that page is the signed copy.
+    let reopeningSigned: Uint8Array | null = null;
+    if (sourceDoc?.meta?.kind === "poa-reopening" && sourceDoc.meta.fields) {
+      try {
+        reopeningSigned = await fillPoaReopeningForm({
+          fields: sourceDoc.meta.fields,
+          clientSignatureDataUrl: parsed.data.signatureData,
+        });
+      } catch (error) {
+        logger.error({ err: error, requestId: request.id }, "could not stamp the client signature on the reopening form");
+      }
+    }
     const signedAtLabel = `${new Intl.DateTimeFormat("en-CA", {
       timeZone: FIRM_TZ,
       dateStyle: "long",
       timeStyle: "short",
     }).format(signedAt)} (${FIRM_TZ})`;
-    const pdf = await buildSignedRetainerPdf({
+    let pdf: Uint8Array;
+    let fileCategory = "retainer";
+    if (reopeningSigned) {
+      pdf = reopeningSigned;
+      fileCategory = "filing";
+    } else {
+      pdf = await buildSignedRetainerPdf({
       firmName: organization?.name ?? "Docketline",
       title: request.title,
       agreementText: request.agreementText ?? null,
@@ -2896,7 +3027,8 @@ publicRouter.post("/sign/:token", async (req, res): Promise<void> => {
         sourceDoc && sourceBytes
           ? { name: sourceDoc.name, type: sourceDoc.type ?? null, bytes: sourceBytes }
           : null,
-    });
+      });
+    }
     // A readable, dated name means the register shows the paper without opening it.
     const fileName = `${request.title} — signed ${firmDay(signedAt)}.pdf`;
     const filed = await DocumentModel.findOneAndUpdate(
@@ -2907,9 +3039,10 @@ publicRouter.post("/sign/:token", async (req, res): Promise<void> => {
           type: "application/pdf",
           size: pdf.byteLength,
           dataUrl: `data:application/pdf;base64,${Buffer.from(pdf).toString("base64")}`,
-          category: "retainer",
+          category: fileCategory,
           uploadedBy: "Client e-signature",
           uploadedAt: signedAt,
+          meta: null,
         },
         $setOnInsert: { id: randomUUID(), tenantId: request.tenantId, caseId: request.caseId },
       },
@@ -2922,7 +3055,7 @@ publicRouter.post("/sign/:token", async (req, res): Promise<void> => {
     await addNote(
       request.tenantId,
       request.caseId,
-      `Signature received — "${request.title}" signed by ${parsed.data.signerName}. Signed copy filed on the case under Retainer.`,
+      `Signature received — "${request.title}" signed by ${parsed.data.signerName}. Signed copy filed on the case under ${fileCategory === "filing" ? "Filing / NOI" : "Retainer"}.`,
       "Portal",
     );
   } catch (error) {

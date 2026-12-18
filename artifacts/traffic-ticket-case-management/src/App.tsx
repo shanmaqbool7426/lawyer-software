@@ -7,13 +7,13 @@ import {
   Activity, AlertCircle, ArrowDownToLine, ArrowLeft, ArrowRight, BadgeCheck, BarChart3, Bell, BriefcaseBusiness,
   Calendar, CalendarClock, Camera, Car, Check, ClipboardList, Copy, Download, ExternalLink, Eye, FilePlus2,
   FileSpreadsheet, FileText, FolderOpen, Import, KeyRound, LayoutDashboard, Link2, Loader2, LogOut, Mail,
-  NotebookPen, PenLine, Phone, Plus, Receipt, Search, Settings2, ShieldCheck, Trash2, TrendingUp,
-  Upload, UserRound, Users, UsersRound, X, ReceiptText, Wallet, CalendarDays, ShieldAlert, Gavel, RefreshCw, MessageCircle,
+  NotebookPen, PenLine, Phone, Plus, Receipt, Search, Settings2, Trash2, TrendingUp,
+  Upload, UserRound, Users, UsersRound, X, ReceiptText, Wallet, CalendarDays, Gavel, RefreshCw, MessageCircle,
 } from 'lucide-react';
 import { InvoicesPage, NewInvoicePage, EditInvoicePage, InvoiceDetailPage } from '@/pages/invoices';
 import { ExpensesPage } from '@/pages/expenses';
 import { AppointmentsPage, UpcomingAppointmentsPanel, CaseAppointmentsPanel } from '@/pages/appointments';
-import { ConflictCheckerPage, InlineClientConflictWarning, InlineCaseConflictWarning, InlineIncidentWarning } from '@/pages/conflict-checker';
+import { InlineClientConflictWarning, InlineCaseConflictWarning, InlineIncidentWarning } from '@/pages/conflict-checker';
 import { TeamPage } from '@/pages/team';
 import { AuthProvider, useAuthState } from '@/lib/auth';
 import { AccountPage, ForgotPasswordPage, ResetPasswordPage, SignInPage, SignUpPage } from '@/pages/auth';
@@ -37,7 +37,7 @@ import {
   useExportReport, useGetCalendarFeed, useGetCase, useGetClient, useGetDashboard, useGetMe,
   useGetNotifications, useGetReportsAnalytics, useGetReportCollections, useGetReportsSummary, useHealthCheck, useListCases, useListCaseDocuments, useListClients,
   useListSignatureRequests, usePreviewImport, useRegenerateCalendarFeed,
-  useRevokePortalLink, useRecordClientConflictCheck, useSendPortalEmail, useRefundCasePayment, useUpdateCase, useUpdateCaseNote, useUpdateClient, useVoidCasePayment,
+  useRevokePortalLink, useSendPortalEmail, useRefundCasePayment, useUpdateCase, useUpdateCaseNote, useUpdateClient, useVoidCasePayment,
   useGetSignatureRecord, useSendSignatureRequest,
 } from '@workspace/api-client-react';
 import type { Case, CaseDetail, Client, Payment, SignatureRecord } from '@workspace/api-client-react';
@@ -266,7 +266,6 @@ const NAV_ITEMS: { key: string; href: string; label: string; icon: typeof Layout
   { key: 'invoices', href: '/invoices', label: 'Invoices', icon: ReceiptText },
   { key: 'expenses', href: '/expenses', label: 'Expenses', icon: Wallet },
   { key: 'appointments', href: '/appointments', label: 'Appointments', icon: CalendarDays },
-  { key: 'conflicts', href: '/conflict-check', label: 'Conflict Check', icon: ShieldAlert },
   { key: 'reports', href: '/reports', label: 'Reports', icon: BarChart3 },
   { key: 'imports', href: '/import', label: 'Import legacy', icon: Import },
 ];
@@ -1305,7 +1304,7 @@ function CaseDetailPage() {
   // The firm retainer template is the default attachment for every new signature
   // request. Signed copies are proof of a past signing, never a document to send
   // out again, so they are skipped both here and in the picker.
-  const isSignedCopy = (doc: { name: string; category?: string | null }) => doc.category === 'retainer' && / — signed /i.test(doc.name);
+  const isSignedCopy = (doc: { name: string; category?: string | null }) => / — signed /i.test(doc.name);
   const retainerTemplateDoc = () => docs.find((doc) => doc.category === 'retainer' && !isSignedCopy(doc));
 
   // Court confirmation: once a matter is Confirmed the paper that proves it
@@ -1389,6 +1388,47 @@ function CaseDetailPage() {
   const [showPaymentForm, setShowPaymentForm] = useState(false);
   const [showNoteForm, setShowNoteForm] = useState(false);
   const [showSigForm, setShowSigForm] = useState(false);
+  // Reopening application (Ontario Form 102.1, Early Resolution): the office
+  // fills the court form from the file, saves the PDF under Filing / NOI, and
+  // sends it for the client's signature on the defendant line.
+  const reopeningMonths = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const buildReopeningDefaults = () => {
+    const now = new Date();
+    return {
+      clientName: item?.clientName ?? '',
+      streetNumber: '',
+      street: '',
+      apartment: '',
+      municipality: '',
+      postalCode: '',
+      phone: item?.phone ?? '',
+      email: item?.email ?? '',
+      offenceDescription: item?.offenceDescription ?? '',
+      fileNumber: item?.courtFileNumber || item?.ticketNumber || '',
+      offenceDate: item?.offenceDate ? String(item.offenceDate).slice(0, 10) : '',
+      convictionDate: '',
+      ground: 'a' as 'a' | 'b',
+      aAttempt: '' as '' | 'trial' | 'early_resolution',
+      aExplain: '',
+      bNotice: '' as '' | 'offence_notice' | 'early_resolution_notice' | 'notice_of_trial',
+      bOption: '' as '' | 'early_resolution' | 'trial',
+      bExplain: '',
+      attentionDay: '',
+      attentionMonth: '',
+      attentionYear: '',
+      previousApplication: false,
+      swornAt: 'Etobicoke',
+      swornDay: String(now.getDate()),
+      swornMonth: now.toLocaleString('en-CA', { month: 'long' }),
+      swornYear: String(now.getFullYear()),
+    };
+  };
+  const [showReopeningForm, setShowReopeningForm] = useState(false);
+  const [reopeningFields, setReopeningFields] = useState(() => buildReopeningDefaults());
+  const [reopeningBusy, setReopeningBusy] = useState(false);
+  const [reopeningError, setReopeningError] = useState('');
+  const [reopeningNotice, setReopeningNotice] = useState('');
+  const reopeningFormRef = useRef<HTMLDivElement>(null);
   const signatureRequests = sigQuery.data?.data ?? [];
   const recordQuery = useGetSignatureRecord(id, openRecordId, {
     query: { queryKey: getGetSignatureRecordQueryKey(id, openRecordId), enabled: !!openRecordId },
@@ -1617,7 +1657,7 @@ function CaseDetailPage() {
   // signed copy (same title, "— signed DATE.pdf") rather than the blank template.
   const docForRequest = (request: { title?: string | null; status?: string | null; documentId?: string | null; documentName?: string | null }) => {
     if (request.status === 'signed' && request.title) {
-      const signed = docs.find((doc) => doc.category === 'retainer' && doc.name.startsWith(`${request.title} — signed `));
+      const signed = docs.find((doc) => doc.name.startsWith(`${request.title} — signed `));
       if (signed) return signed;
     }
     return docs.find((doc) => doc.id === request.documentId) ?? docs.find((doc) => doc.name === request.documentName);
@@ -1665,6 +1705,7 @@ function CaseDetailPage() {
     setSignatureName(authStatus?.user?.name || 'Mukhtar Ahmad');
     setRetainerPadKey((key) => key + 1);
     setRetainerError('');
+    setShowReopeningForm(false);
     setShowRetainer(true);
     setShowSigForm(true);
     void loadSavedSignatures(defaults.paralegalName);
@@ -1699,6 +1740,85 @@ function CaseDetailPage() {
       setRetainerError(err instanceof Error ? err.message : 'The retainer PDF could not be generated.');
     } finally {
       setRetainerBusy(false);
+    }
+  };
+  // Reopening application (Form 102.1) — filled from this file, saved under
+  // Filing / NOI, and sent to the client for signature when ready.
+  const setReopeningField = <K extends keyof ReturnType<typeof buildReopeningDefaults>>(
+    key: K,
+    value: ReturnType<typeof buildReopeningDefaults>[K],
+  ) => {
+    setReopeningFields((current) => ({ ...current, [key]: value }));
+  };
+  const openReopeningForm = () => {
+    setReopeningFields(buildReopeningDefaults());
+    setReopeningError('');
+    setReopeningNotice('');
+    setShowReopeningForm(true);
+    setShowSigForm(false);
+    setTimeout(() => reopeningFormRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60);
+  };
+  const saveReopeningForm = async () => {
+    const res = await fetch(`${basePath}/api/cases/${id}/reopening-form`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ fields: reopeningFields }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error((data as { error?: string }).error || 'The reopening form could not be generated.');
+    return data as { id: string; name: string; type?: string; size?: number };
+  };
+  const previewReopeningForm = async () => {
+    setReopeningBusy(true);
+    setReopeningError('');
+    try {
+      const doc = await saveReopeningForm();
+      await queryClient.invalidateQueries({ queryKey: getListCaseDocumentsQueryKey(id) });
+      setReopeningNotice(`${doc.name} is saved on the case under Filing / NOI.`);
+      await viewRetainerDoc(doc);
+    } catch (err) {
+      setReopeningError(err instanceof Error ? err.message : 'The reopening form could not be generated.');
+    } finally {
+      setReopeningBusy(false);
+    }
+  };
+  const sendReopeningToClient = async () => {
+    setReopeningBusy(true);
+    setReopeningError('');
+    setReopeningNotice('');
+    try {
+      const doc = await saveReopeningForm();
+      await queryClient.invalidateQueries({ queryKey: getListCaseDocumentsQueryKey(id) });
+      const created = await sigCreate.mutateAsync({
+        id,
+        data: { title: 'Reopening application (Form 102.1)', documentId: doc.id },
+      });
+      queryClient.invalidateQueries({ queryKey: getListSignatureRequestsQueryKey(id) });
+      setSigForm({ title: '', documentId: '', agreementText: '' });
+      let notice = 'Signing request created — press Email on the row to send the link.';
+      if (sigEmailOnCreate) {
+        try {
+          const result = await sigSend.mutateAsync({ id, requestId: created.id });
+          notice = result.sent
+            ? `Emailed to ${result.to ?? 'the client'}.`
+            : result.reason === 'not_configured'
+              ? 'Email is not set up on this server — copy the link from the row below instead.'
+              : result.reason === 'no_client_email'
+                ? 'This client has no email on file — copy the link from the row below instead.'
+                : 'The email did not send — copy the link from the row below instead.';
+        } catch {
+          notice = 'The email could not be sent — copy the link from the row below.';
+        }
+        queryClient.invalidateQueries({ queryKey: getListSignatureRequestsQueryKey(id) });
+      }
+      setSigNotice((current) => ({ ...current, [created.id]: notice }));
+      setReopeningNotice(`Reopening application filed under Filing / NOI for ${reopeningFields.clientName || 'the client'}. ${notice}`);
+      setShowReopeningForm(false);
+    } catch (err) {
+      setReopeningError(err instanceof Error ? err.message : 'The reopening application could not be sent.');
+    } finally {
+      setReopeningBusy(false);
     }
   };
   // Opening the form attaches the firm retainer template by default — nobody
@@ -2057,12 +2177,123 @@ function CaseDetailPage() {
       {/* ── DOCUMENTS ── */}
       <div id="case-documents"><CaseDocuments caseId={id} facts={item} /></div>
 
-      {/* ── RETAINER & SIGNATURES ── */}
+      {/* ── RETAINER, REOPENING FORM & SIGNATURES ── */}
       <section id="case-signatures" className="card detail-card" data-testid="section-signatures">
         <div className="section-head">
-          <div><div className="section-title">Retainer &amp; signatures</div><div className="section-kicker">Send an agreement for signature — the signed PDF is filed on the case automatically.</div></div>
-          <button className="button button-ghost" data-testid="button-toggle-signature-form" style={{ minHeight: 30, padding: '0 10px', whiteSpace: 'nowrap', flexShrink: 0 }} onClick={() => { if (showSigForm) { setShowSigForm(false); } else { useRetainerTemplate(); } }}>{showSigForm ? <X size={13} /> : <Plus size={13} />} {showSigForm ? 'Close' : 'New request'}</button>
+          <div><div className="section-title">Retainer, reopening form &amp; signatures</div><div className="section-kicker">Send an agreement or a Form 102.1 reopening application for signature — the signed PDF is filed on the case automatically.</div></div>
+          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+            <button className="button button-ghost" data-testid="button-toggle-reopening-form" style={{ minHeight: 30, padding: '0 10px', whiteSpace: 'nowrap' }} onClick={() => { if (showReopeningForm) { setShowReopeningForm(false); } else { openReopeningForm(); } }}>{showReopeningForm ? <X size={13} /> : <FileText size={13} />} Reopening form</button>
+            <button className="button button-ghost" data-testid="button-toggle-signature-form" style={{ minHeight: 30, padding: '0 10px', whiteSpace: 'nowrap' }} onClick={() => { if (showSigForm) { setShowSigForm(false); } else { setShowReopeningForm(false); useRetainerTemplate(); } }}>{showSigForm ? <X size={13} /> : <Plus size={13} />} {showSigForm ? 'Close' : 'New request'}</button>
+          </div>
         </div>
+        {reopeningNotice && !showReopeningForm && <div className="sig-notice" data-testid="notice-reopening-form" style={{ marginBottom: 10 }}>{reopeningNotice}</div>}
+        {showReopeningForm && <div className="mini-form" data-testid="section-reopening-builder" ref={reopeningFormRef} style={{ marginBottom: 12 }}>
+          <div className="section-head" style={{ marginBottom: 6 }}>
+            <div>
+              <div className="section-title" style={{ fontSize: 15 }}>Reopening application — Form 102.1 (Early Resolution)</div>
+              <div className="section-kicker">Ontario Court of Justice, s. 11(1) Provincial Offences Act. Pre-filled from this file — check every field, then save the PDF or send it to the client to sign.</div>
+            </div>
+            <button className="button button-ghost" data-testid="button-close-reopening-form" style={{ minHeight: 28, padding: '0 8px', flexShrink: 0 }} onClick={() => setShowReopeningForm(false)}><X size={13} /> Close</button>
+          </div>
+          <div className="form-grid">
+            <div className="form-field full">
+              <label className="form-label">Client's full legal name</label>
+              <input className="field" data-testid="input-reopening-client" value={reopeningFields.clientName} onChange={(e) => setReopeningField('clientName', e.target.value)} />
+            </div>
+            <div className="form-field"><label className="form-label">Street number</label><input className="field" data-testid="input-reopening-street-number" value={reopeningFields.streetNumber} onChange={(e) => setReopeningField('streetNumber', e.target.value)} /></div>
+            <div className="form-field"><label className="form-label">Street</label><input className="field" data-testid="input-reopening-street" value={reopeningFields.street} onChange={(e) => setReopeningField('street', e.target.value)} /></div>
+            <div className="form-field"><label className="form-label">Apt. number</label><input className="field" data-testid="input-reopening-apartment" value={reopeningFields.apartment} onChange={(e) => setReopeningField('apartment', e.target.value)} /></div>
+            <div className="form-field"><label className="form-label">Municipality</label><input className="field" data-testid="input-reopening-municipality" value={reopeningFields.municipality} onChange={(e) => setReopeningField('municipality', e.target.value)} /></div>
+            <div className="form-field"><label className="form-label">Postal code</label><input className="field" data-testid="input-reopening-postal" value={reopeningFields.postalCode} onChange={(e) => setReopeningField('postalCode', e.target.value)} /></div>
+            <div className="form-field"><label className="form-label">Phone</label><input className="field" data-testid="input-reopening-phone" value={reopeningFields.phone} onChange={(e) => setReopeningField('phone', e.target.value)} /></div>
+            <div className="form-field"><label className="form-label">Email</label><input className="field" type="email" data-testid="input-reopening-email" value={reopeningFields.email} onChange={(e) => setReopeningField('email', e.target.value)} /></div>
+            <div className="form-field full">
+              <label className="form-label">Offence description <span className="muted">(item 1)</span></label>
+              <input className="field" data-testid="input-reopening-offence" value={reopeningFields.offenceDescription} onChange={(e) => setReopeningField('offenceDescription', e.target.value)} />
+            </div>
+            <div className="form-field"><label className="form-label">File number</label><input className="field" data-testid="input-reopening-file" value={reopeningFields.fileNumber} onChange={(e) => setReopeningField('fileNumber', e.target.value)} /></div>
+            <div className="form-field"><label className="form-label">Offence date</label><input className="field" type="date" data-testid="input-reopening-offence-date" value={reopeningFields.offenceDate} onChange={(e) => setReopeningField('offenceDate', e.target.value)} /></div>
+            <div className="form-field"><label className="form-label">Conviction date</label><input className="field" type="date" data-testid="input-reopening-conviction-date" value={reopeningFields.convictionDate} onChange={(e) => setReopeningField('convictionDate', e.target.value)} /></div>
+            <div className="form-field full">
+              <label className="form-label">Ground <span className="muted">(item 2 — through no fault of my own)</span></label>
+              <select className="select" data-testid="select-reopening-ground" value={reopeningFields.ground} onChange={(e) => setReopeningField('ground', e.target.value as 'a' | 'b')}>
+                <option value="a">(a) I did not have the opportunity to dispute the charge or attend an early resolution meeting</option>
+                <option value="b">(b) I did not receive delivery of a notice or document relating to the offence</option>
+              </select>
+            </div>
+            {reopeningFields.ground === 'a' ? (
+              <>
+                <div className="form-field full">
+                  <label className="form-label">What the client was not able to do <span className="muted">(check one on the form)</span></label>
+                  <select className="select" data-testid="select-reopening-a-attempt" value={reopeningFields.aAttempt} onChange={(e) => setReopeningField('aAttempt', e.target.value as typeof reopeningFields.aAttempt)}>
+                    <option value="">Choose…</option>
+                    <option value="trial">Dispute the charge at trial</option>
+                    <option value="early_resolution">Attend an early resolution meeting</option>
+                  </select>
+                </div>
+                <div className="form-field full">
+                  <label className="form-label">Explanation <span className="muted">(printed on the lines under 2(a))</span></label>
+                  <textarea className="textarea" data-testid="input-reopening-a-explain" style={{ minHeight: 70 }} value={reopeningFields.aExplain} onChange={(e) => setReopeningField('aExplain', e.target.value)} placeholder="Why the client could not dispute the charge or attend the meeting…" />
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="form-field">
+                  <label className="form-label">Notice or document not received</label>
+                  <select className="select" data-testid="select-reopening-b-notice" value={reopeningFields.bNotice} onChange={(e) => setReopeningField('bNotice', e.target.value as typeof reopeningFields.bNotice)}>
+                    <option value="">Choose…</option>
+                    <option value="offence_notice">Offence Notice</option>
+                    <option value="early_resolution_notice">Early Resolution Meeting Notice</option>
+                    <option value="notice_of_trial">Notice of Trial</option>
+                  </select>
+                </div>
+                <div className="form-field">
+                  <label className="form-label">Option the client wants</label>
+                  <select className="select" data-testid="select-reopening-b-option" value={reopeningFields.bOption} onChange={(e) => setReopeningField('bOption', e.target.value as typeof reopeningFields.bOption)}>
+                    <option value="">Choose…</option>
+                    <option value="early_resolution">Early Resolution — Meet with Prosecutor</option>
+                    <option value="trial">Trial Option</option>
+                  </select>
+                </div>
+                <div className="form-field full">
+                  <label className="form-label">Explanation <span className="muted">(printed on the lines under 2(b))</span></label>
+                  <textarea className="textarea" data-testid="input-reopening-b-explain" style={{ minHeight: 70 }} value={reopeningFields.bExplain} onChange={(e) => setReopeningField('bExplain', e.target.value)} placeholder="How the client learned about the conviction…" />
+                </div>
+              </>
+            )}
+            <div className="form-field full">
+              <label className="form-label">The conviction first came to the client's attention on <span className="muted">(item 3)</span></label>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input className="field" data-testid="input-reopening-attention-day" aria-label="Attention day" placeholder="Day" style={{ maxWidth: 90 }} value={reopeningFields.attentionDay} onChange={(e) => setReopeningField('attentionDay', e.target.value)} />
+                <select className="select" data-testid="select-reopening-attention-month" aria-label="Attention month" value={reopeningFields.attentionMonth} onChange={(e) => setReopeningField('attentionMonth', e.target.value)}>
+                  <option value="">Month</option>
+                  {reopeningMonths.map((m) => <option key={m} value={m}>{m}</option>)}
+                </select>
+                <input className="field" data-testid="input-reopening-attention-year" aria-label="Attention year" placeholder="Year" style={{ maxWidth: 110 }} value={reopeningFields.attentionYear} onChange={(e) => setReopeningField('attentionYear', e.target.value)} />
+              </div>
+            </div>
+            <div className="form-field full">
+              <label className="check-row" data-testid="label-reopening-previous" style={{ marginTop: 0 }}>
+                <input type="checkbox" data-testid="checkbox-reopening-previous" checked={reopeningFields.previousApplication} onChange={(e) => setReopeningField('previousApplication', e.target.checked)} />
+                <span>I have made a previous application for reopening in relation to this matter (item 4).</span>
+              </label>
+            </div>
+            <div className="form-field"><label className="form-label">Sworn/affirmed at</label><input className="field" data-testid="input-reopening-sworn-at" value={reopeningFields.swornAt} onChange={(e) => setReopeningField('swornAt', e.target.value)} placeholder="Etobicoke" /></div>
+            <div className="form-field"><label className="form-label">Sworn day</label><input className="field" data-testid="input-reopening-sworn-day" value={reopeningFields.swornDay} onChange={(e) => setReopeningField('swornDay', e.target.value)} /></div>
+            <div className="form-field"><label className="form-label">Sworn month</label><select className="select" data-testid="select-reopening-sworn-month" value={reopeningFields.swornMonth} onChange={(e) => setReopeningField('swornMonth', e.target.value)}>{reopeningMonths.map((m) => <option key={m} value={m}>{m}</option>)}</select></div>
+            <div className="form-field"><label className="form-label">Sworn year</label><input className="field" data-testid="input-reopening-sworn-year" value={reopeningFields.swornYear} onChange={(e) => setReopeningField('swornYear', e.target.value)} /></div>
+          </div>
+          {reopeningError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }} data-testid="error-reopening-form">{reopeningError}</div>}
+          <label className="check-row" data-testid="label-reopening-email" style={{ marginTop: 10 }}>
+            <input type="checkbox" data-testid="checkbox-reopening-email" checked={sigEmailOnCreate} onChange={(e) => setSigEmailOnCreate(e.target.checked)} />
+            <span>Email the signing link to the client as soon as it is created</span>
+          </label>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10, alignItems: 'center' }}>
+            <button className="button button-ghost" data-testid="button-preview-reopening" disabled={reopeningBusy || !reopeningFields.clientName.trim()} onClick={previewReopeningForm} style={{ marginTop: 0 }}>{reopeningBusy ? <Loader2 className="animate-spin" size={14} /> : <Eye size={14} />} Save &amp; preview PDF</button>
+            <button className="button button-primary" data-testid="button-send-reopening" disabled={reopeningBusy || !reopeningFields.clientName.trim()} onClick={sendReopeningToClient} style={{ marginTop: 0 }}>{reopeningBusy ? <Loader2 className="animate-spin" size={14} /> : <Mail size={14} />} Save &amp; send to client to sign</button>
+            <span className="muted" style={{ fontSize: 11 }}>The client's signature is stamped on the “Signature of defendant” line when they sign the link.</span>
+          </div>
+        </div>}
         {sigQuery.isLoading ? <LoadingState rows={2} /> : signatureRequests.length ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {signatureRequests.map((request) => {
@@ -2077,7 +2308,7 @@ function CaseDetailPage() {
                       <div className="muted" style={{ fontSize: 10, marginTop: 3 }}>
                         {request.documentName ? `Document · ${request.documentName}` : 'Written agreement'}
                         {request.status === 'signed' && request.signerName
-                          ? ` · signed by ${request.signerName} ${signatureStamp(request.signedAt)} · signed copy filed under Retainer`
+                          ? ` · signed by ${request.signerName} ${signatureStamp(request.signedAt)} · signed copy filed on the case`
                           : request.sendCount
                             ? ` · emailed ${signatureStamp(request.sentAt)}${request.sendCount > 1 ? ` · ${request.sendCount} sends` : ''}`
                             : ' · not sent yet'}
@@ -2136,7 +2367,7 @@ function CaseDetailPage() {
               );
             })}
           </div>
-        ) : <div className="muted" style={{ fontSize: 12, padding: '6px 0' }}>No retainer on this file yet — start from the template or attach an uploaded document.</div>}
+        ) : <div className="muted" style={{ fontSize: 12, padding: '6px 0' }}>Nothing sent for signature on this file yet — start from the retainer template, fill the reopening form, or attach an uploaded document.</div>}
         {showSigForm && <div className="mini-form" ref={sigFormRef}>
           <div className="form-grid">
             <div className="form-field">
@@ -2418,7 +2649,6 @@ function ClientDetailPage() {
   const issuePortal = useCreatePortalLink();
   const revokePortal = useRevokePortalLink();
   const emailPortal = useSendPortalEmail();
-  const recordConflictCheck = useRecordClientConflictCheck();
   const [copiedPortal, setCopiedPortal] = useState(false);
   const [emailFeedback, setEmailFeedback] = useState('');
   const portalUrl = clientQuery.data?.portalToken ? `${window.location.origin}${basePath}/portal/${clientQuery.data.portalToken}` : '';
@@ -2494,16 +2724,6 @@ function ClientDetailPage() {
     });
   };
 
-  const markConflictChecked = () => {
-    // There is no session user on the API, so the name is asked for and kept
-    // optional - the date is the part that matters for the trail.
-    const who = window.prompt('Who is recording this conflict check? (optional)', '');
-    if (who === null) return;
-    recordConflictCheck.mutate({ id, checkedBy: who.trim() || undefined }, {
-      onSuccess: () => { queryClient.invalidateQueries({ queryKey: getGetClientQueryKey(id) }); },
-    });
-  };
-
   return <>
     <div className="detail-hero">
       <div>
@@ -2571,34 +2791,6 @@ function ClientDetailPage() {
               <div style={{ fontSize: 13, marginTop: 6 }}>{client.leadSourceDetail || '—'}</div>
             </div>
           </div>
-        </section>
-
-        {/* Conflict screening trail */}
-        <section className="card detail-card" data-testid="section-conflict-check">
-          <div className="section-head">
-            <div><div className="section-title">Conflict check</div><div className="section-kicker">When this client was last screened against existing files for duplicates or a shared incident.</div></div>
-            <ShieldAlert size={18} className="muted" />
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            {client.conflictCheckedAt ? (
-              <div style={{ fontSize: 13 }} data-testid="value-conflict-checked">
-                Last checked <strong>{dateLabel(client.conflictCheckedAt)}</strong>
-                {client.conflictCheckedBy ? <> by <strong>{client.conflictCheckedBy}</strong></> : null}
-              </div>
-            ) : (
-              <div style={{ fontSize: 13, color: 'hsl(var(--muted-foreground))' }} data-testid="value-conflict-not-checked">
-                No conflict screening recorded yet.
-              </div>
-            )}
-            <div style={{ flex: 1 }} />
-            <Link href={`/conflict-check?q=${encodeURIComponent(client.fullName)}`} className="button button-ghost" style={{ textDecoration: 'none' }} data-testid="link-open-conflict-checker">
-              <Search size={14} /> Open checker
-            </Link>
-            <button className="button button-accent" data-testid="button-mark-conflict-checked" disabled={recordConflictCheck.isPending} onClick={markConflictChecked}>
-              {recordConflictCheck.isPending ? <Loader2 className="animate-spin" size={15} /> : <ShieldCheck size={15} />} Mark checked
-            </button>
-          </div>
-          {recordConflictCheck.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 10 }}>The check could not be recorded. Try again.</div>}
         </section>
 
         {/* Client portal access */}
@@ -3553,6 +3745,7 @@ function SignPage() {
   if (view.isLoading) return <PublicShell><div className="portal-card"><LoadingState rows={4} /></div></PublicShell>;
   if (view.isError || !data) return <PublicShell><div className="portal-card"><EmptyState title="This signing link is no longer active" copy="Ask your paralegal for a fresh signing link." /></div></PublicShell>;
   const isPdf = /pdf/i.test(data.documentType || '') || /\.pdf$/i.test(data.documentName || '');
+  const isReopening = /reopen/i.test(`${data.title} ${data.documentName ?? ''}`);
   const signer = data.signerName || signerName;
   return (
     <PublicShell>
@@ -3613,7 +3806,7 @@ function SignPage() {
             ) : null}
             <label className="check-row sign-read" data-testid="label-read-agreement">
               <input type="checkbox" data-testid="checkbox-read-agreement" checked={readConfirmed} onChange={(e) => setReadConfirmed(e.target.checked)} />
-              <span>I have read {data.documentId ? 'the document' : 'the agreement'} above and I agree to it.</span>
+              <span>{isReopening ? 'I have read the application above and confirm that the information in it is true and correct, and that this signature is mine.' : <>I have read {data.documentId ? 'the document' : 'the agreement'} above and I agree to it.</>}</span>
             </label>
             <div className="sign-form">
               <div className="form-field">
@@ -3641,7 +3834,7 @@ function SignPage() {
 }
 
 const appRoutes = (
-  <Switch><Route path="/" component={Dashboard} /><Route path="/cases/new" component={NewCase} /><Route path="/cases/:id" component={CaseDetailPage} /><Route path="/cases" component={Cases} /><Route path="/clients/:id" component={ClientDetailPage} /><Route path="/clients" component={Clients} /><Route path="/reports" component={Reports} /><Route path="/invoices/new" component={NewInvoicePage} /><Route path="/invoices/:id/edit" component={EditInvoicePage} /><Route path="/invoices/:id" component={InvoiceDetailPage} /><Route path="/invoices" component={InvoicesPage} /><Route path="/expenses" component={ExpensesPage} /><Route path="/appointments" component={AppointmentsPage} /><Route path="/conflict-check" component={ConflictCheckerPage} /><Route path="/import" component={ImportPage} /><Route path="/team" component={TeamPage} /><Route path="/account" component={AccountPage} /><Route component={() => <EmptyState title="Page not found" copy="That docket page does not exist." action={<Link href="/" className="button button-primary" data-testid="link-not-found-home">Back to overview</Link>} />} /></Switch>
+  <Switch><Route path="/" component={Dashboard} /><Route path="/cases/new" component={NewCase} /><Route path="/cases/:id" component={CaseDetailPage} /><Route path="/cases" component={Cases} /><Route path="/clients/:id" component={ClientDetailPage} /><Route path="/clients" component={Clients} /><Route path="/reports" component={Reports} /><Route path="/invoices/new" component={NewInvoicePage} /><Route path="/invoices/:id/edit" component={EditInvoicePage} /><Route path="/invoices/:id" component={InvoiceDetailPage} /><Route path="/invoices" component={InvoicesPage} /><Route path="/expenses" component={ExpensesPage} /><Route path="/appointments" component={AppointmentsPage} /><Route path="/import" component={ImportPage} /><Route path="/team" component={TeamPage} /><Route path="/account" component={AccountPage} /><Route component={() => <EmptyState title="Page not found" copy="That docket page does not exist." action={<Link href="/" className="button button-primary" data-testid="link-not-found-home">Back to overview</Link>} />} /></Switch>
 );
 
 function ProtectedRoutes() {
