@@ -71,7 +71,7 @@ export type SignedRetainerInput = {
   sourceDocument?: { name: string; type?: string | null; bytes: Uint8Array } | null;
 };
 
-const money = (value: number) => `$${value.toFixed(2)} CAD`;
+const money = (value: number) => `$${Math.round(value)} CAD`;
 
 /** Standard PDF fonts encode WinAnsi; drop anything that cannot be drawn. */
 const WINANSI_EXTRAS = "‘’“”–—•·…€™©®°±§¶";

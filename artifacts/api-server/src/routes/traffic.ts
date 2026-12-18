@@ -2021,11 +2021,18 @@ async function documentForSignatureRequest(
 // does not draw or pick a signature, the saved signature in their name is
 // stamped instead of leaving the line blank.
 const normalizeSignatureName = (name: string | null | undefined) => (name ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+const signatureFirstName = (name: string | null | undefined) => normalizeSignatureName(name).split(" ")[0] ?? "";
 const savedSignatureFor = async (tenantId: string, name: string | null | undefined): Promise<string | null> => {
   const wanted = normalizeSignatureName(name);
   if (!wanted) return null;
   const signatures = await SavedSignatureModel.find({ tenantId }).sort({ createdAt: -1 }).lean();
-  const match = signatures.find((sig) => normalizeSignatureName(sig.name) === wanted) ?? null;
+  const first = signatureFirstName(name);
+  // Saved names can differ by a letter (Mukhtar Ahmad vs Ahamad); fall back to
+  // the same first name so the authorized paralegal's signature still applies.
+  const match =
+    signatures.find((sig) => normalizeSignatureName(sig.name) === wanted) ??
+    (first.length > 1 ? signatures.find((sig) => signatureFirstName(sig.name) === first) : undefined) ??
+    null;
   return match && SIGNATURE_DATA_RE.test(match.dataUrl) ? match.dataUrl : null;
 };
 
@@ -2050,7 +2057,7 @@ router.post("/cases/:id/retainer", async (req, res): Promise<void> => {
     paralegalName:
       typeof rawFields.paralegalName === "string" && rawFields.paralegalName.trim()
         ? rawFields.paralegalName
-        : memberName(res),
+        : "Mukhtar Ahmad",
   });
   if (!fields.clientName) {
     res.status(400).json({ error: "The client's name is required for the retainer." });

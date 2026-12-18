@@ -1501,9 +1501,10 @@ function CaseDetailPage() {
   const buildRetainerDefaults = () => {
     // Case fees are stored tax-inclusive: split the 13% HST out of the total
     // so the retainer reads fee $300 + HST $39 = total $339, not $339 + HST.
-    const gross = Number(item?.totalFee ?? 0);
-    const fee = gross ? Math.round((gross / 1.13) * 100) / 100 : 0;
-    const hst = gross ? Math.round((gross - fee) * 100) / 100 : 0;
+    // Prices are whole dollars — no cents or decimal points on the retainer.
+    const gross = Math.round(Number(item?.totalFee ?? 0));
+    const fee = gross ? Math.round(gross / 1.13) : 0;
+    const hst = gross ? gross - fee : 0;
     const now = new Date();
     const charge = [item?.statuteCode, item?.offenceDescription].filter(Boolean).join(' — ');
     const details = [
@@ -1516,14 +1517,14 @@ function CaseDetailPage() {
       clientName: item?.clientName ?? '',
       matterType: 'traffic' as 'traffic' | 'immigration' | 'other',
       details,
-      legalFee: gross ? fee.toFixed(2) : '',
-      hst: gross ? hst.toFixed(2) : '',
-      total: gross ? gross.toFixed(2) : '',
+      legalFee: gross ? String(fee) : '',
+      hst: gross ? String(hst) : '',
+      total: gross ? String(gross) : '',
       datedAt: 'Etobicoke',
       day: String(now.getDate()),
       month: now.toLocaleString('en-CA', { month: 'long' }),
       year: String(now.getFullYear()),
-      paralegalName: authStatus?.user?.name || 'Mukhtar Ahmad',
+      paralegalName: 'Mukhtar Ahmad',
     };
   };
   const [showRetainer, setShowRetainer] = useState(false);
@@ -1548,8 +1549,14 @@ function CaseDetailPage() {
       setSavedSignatures(list);
       // Signed by the authorized paralegal by default: their saved signature is
       // pre-selected so a retainer is never generated with a blank line.
-      const wanted = (preferredName ?? '').trim().toLowerCase();
-      const match = wanted ? list.find((sig) => sig.name.trim().toLowerCase() === wanted) : undefined;
+      const clean = (name: string) => name.trim().toLowerCase().replace(/[^a-z\s]/g, '').replace(/\s+/g, ' ');
+      const wanted = clean(preferredName ?? '');
+      const first = wanted.split(' ')[0] ?? '';
+      const match = wanted
+        ? list.find((sig) => clean(sig.name) === wanted)
+          // Saved names can differ by a letter (Mukhtar Ahmad vs Ahamad).
+          ?? list.find((sig) => first.length > 1 && clean(sig.name).split(' ')[0] === first)
+        : undefined;
       if (match) {
         setSelectedSignatureId(match.id);
         setLawyerSignature(match.dataUrl);
@@ -1665,35 +1672,36 @@ function CaseDetailPage() {
   const attachedRetainerDoc = docs.find((doc) => doc.id === sigForm.documentId);
   const retainerAmount = (value: string) => Math.max(0, Number(String(value).replace(/[^0-9.]/g, '')) || 0);
   // Editing the fee or HST keeps the total in step; the total can still be typed over.
+  // Every figure is rounded to whole dollars — no cents or decimal points.
   const setRetainerFee = (value: string) => {
-    const fee = retainerAmount(value);
-    const hst = Math.round(fee * 0.13 * 100) / 100;
+    const fee = Math.round(retainerAmount(value));
+    const hst = Math.round(fee * 0.13);
     setRetainerFields((current) => ({
       ...current,
       legalFee: value,
-      hst: value ? hst.toFixed(2) : '',
-      total: value ? (Math.round((fee + hst) * 100) / 100).toFixed(2) : '',
+      hst: value ? String(hst) : '',
+      total: value ? String(fee + hst) : '',
     }));
   };
   const setRetainerHst = (value: string) => {
-    const fee = retainerAmount(retainerFields.legalFee);
-    const hst = retainerAmount(value);
+    const fee = Math.round(retainerAmount(retainerFields.legalFee));
+    const hst = Math.round(retainerAmount(value));
     setRetainerFields((current) => ({
       ...current,
       hst: value,
-      total: current.legalFee || value ? (Math.round((fee + hst) * 100) / 100).toFixed(2) : '',
+      total: current.legalFee || value ? String(fee + hst) : '',
     }));
   };
   // The client-facing total includes HST: typing it back-splits the 13%.
   const setRetainerTotal = (value: string) => {
-    const gross = retainerAmount(value);
-    const fee = gross ? Math.round((gross / 1.13) * 100) / 100 : 0;
-    const hst = gross ? Math.round((gross - fee) * 100) / 100 : 0;
+    const gross = Math.round(retainerAmount(value));
+    const fee = gross ? Math.round(gross / 1.13) : 0;
+    const hst = gross ? gross - fee : 0;
     setRetainerFields((current) => ({
       ...current,
       total: value,
-      legalFee: value ? fee.toFixed(2) : '',
-      hst: value ? hst.toFixed(2) : '',
+      legalFee: value ? String(fee) : '',
+      hst: value ? String(hst) : '',
     }));
   };
   const useRetainerTemplate = () => {
@@ -1702,7 +1710,7 @@ function CaseDetailPage() {
     setLawyerSignature(null);
     setSelectedSignatureId('');
     setSignatureNotice('');
-    setSignatureName(authStatus?.user?.name || 'Mukhtar Ahmad');
+    setSignatureName('Mukhtar Ahmad');
     setRetainerPadKey((key) => key + 1);
     setRetainerError('');
     setShowReopeningForm(false);
@@ -2408,15 +2416,15 @@ function CaseDetailPage() {
               </div>
               <div className="form-field">
                 <label className="form-label">Legal fee ($) <span className="muted">before HST</span></label>
-                <input className="field" type="number" min="0" step="0.01" data-testid="input-retainer-fee" value={retainerFields.legalFee} onChange={(e) => setRetainerFee(e.target.value)} />
+                <input className="field" type="number" min="0" step="1" data-testid="input-retainer-fee" value={retainerFields.legalFee} onChange={(e) => setRetainerFee(e.target.value)} />
               </div>
               <div className="form-field">
                 <label className="form-label">HST ($) <span className="muted">13%</span></label>
-                <input className="field" type="number" min="0" step="0.01" data-testid="input-retainer-hst" value={retainerFields.hst} onChange={(e) => setRetainerHst(e.target.value)} />
+                <input className="field" type="number" min="0" step="1" data-testid="input-retainer-hst" value={retainerFields.hst} onChange={(e) => setRetainerHst(e.target.value)} />
               </div>
               <div className="form-field">
                 <label className="form-label">Total ($) <span className="muted">with HST</span></label>
-                <input className="field" type="number" min="0" step="0.01" data-testid="input-retainer-total" value={retainerFields.total} onChange={(e) => setRetainerTotal(e.target.value)} />
+                <input className="field" type="number" min="0" step="1" data-testid="input-retainer-total" value={retainerFields.total} onChange={(e) => setRetainerTotal(e.target.value)} />
               </div>
               <div className="form-field">
                 <label className="form-label">Dated at</label>

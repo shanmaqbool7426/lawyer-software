@@ -99,6 +99,15 @@ export function retainerFieldText(value: unknown, max = 200): string {
     .slice(0, max);
 }
 
+/** Prices are whole dollars on the retainer — no cents or decimal points. */
+function wholeMoneyText(value: unknown): string {
+  const text = retainerFieldText(value, 24);
+  if (/^\$?\s*\d+(,\d{3})*(\.\d+)?$/.test(text)) {
+    return String(Math.round(Number(text.replace(/[^0-9.]/g, ""))));
+  }
+  return text;
+}
+
 export function normalizeRetainerFields(
   input: Partial<Record<keyof RetainerTemplateFields, unknown>> | null | undefined,
 ): RetainerTemplateFields {
@@ -110,14 +119,14 @@ export function normalizeRetainerFields(
     clientName: retainerFieldText(raw.clientName, 120),
     matterType,
     details: retainerFieldText(raw.details, 260),
-    legalFee: retainerFieldText(raw.legalFee, 24),
-    hst: retainerFieldText(raw.hst, 24),
-    total: retainerFieldText(raw.total, 24),
+    legalFee: wholeMoneyText(raw.legalFee),
+    hst: wholeMoneyText(raw.hst),
+    total: wholeMoneyText(raw.total),
     datedAt: retainerFieldText(raw.datedAt, 60),
     day: retainerFieldText(raw.day, 10),
     month: retainerFieldText(raw.month, 20),
     year: retainerFieldText(raw.year, 10),
-    paralegalName: retainerFieldText(raw.paralegalName, 80),
+    paralegalName: retainerFieldText(raw.paralegalName, 80) || "Mukhtar Ahmad",
   };
 }
 
