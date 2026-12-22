@@ -357,6 +357,11 @@ paths:
           schema:
             type: boolean
         - in: query
+          name: sort
+          schema:
+            type: string
+            enum: [appearance, updatedAt, caseNumber, balanceOwing, nextFollowUpDate]
+        - in: query
           name: dateFrom
           schema:
             type: string
@@ -1236,6 +1241,9 @@ components:
         intakeDate: { type: string, format: date }
         offenceDate: { type: string, format: date }
         responseDeadline: { type: ["string", "null"], format: date }
+        filedDate: { type: ["string", "null"], format: date }
+        nextAppearanceDate: { type: ["string", "null"], description: Next upcoming court date, filled on the case list. }
+        nextAppearanceTime: { type: ["string", "null" ] }
         citationIssuingAgency: { type: ["string", "null"] }
         officerName: { type: ["string", "null"] }
         officerBadgeNumber: { type: ["string", "null"] }
@@ -1305,6 +1313,7 @@ components:
         officeCode: { type: string }
         courtLocation: { type: string }
         responseDeadline: { type: string, format: date }
+        filedDate: { type: string, format: date }
         citationIssuingAgency: { type: string }
         officerName: { type: string }
         officerBadgeNumber: { type: string }
@@ -1329,7 +1338,7 @@ components:
         partType: { type: string }
         status:
           type: string
-          enum: [Open, Disclosure Requested, Filed, Confirmed, Resummoned, Awaiting Trial, Withdrawn, Resolved, Closed]
+          enum: [Open, Disclosure Requested, Disclosure Accepted, Filed, Confirmed, Resummoned, Awaiting Trial, Withdrawn, Resolved, Closed]
         totalFee: { type: number, minimum: 0 }
         retainerAmount: { type: number }
         retainerPaidDate: { type: string, format: date }
@@ -1364,6 +1373,7 @@ components:
         officeCode: { type: ["string", "null"] }
         courtLocation: { type: ["string", "null"] }
         responseDeadline: { type: ["string", "null"], format: date }
+        filedDate: { type: ["string", "null"], format: date }
         citationIssuingAgency: { type: ["string", "null"] }
         officerName: { type: ["string", "null"] }
         officerBadgeNumber: { type: ["string", "null"] }
@@ -1388,7 +1398,7 @@ components:
         partType: { type: ["string", "null"] }
         status:
           type: string
-          enum: [Open, Disclosure Requested, Filed, Confirmed, Resummoned, Awaiting Trial, Withdrawn, Resolved, Closed, Not Retained]
+          enum: [Open, Disclosure Requested, Disclosure Accepted, Filed, Confirmed, Resummoned, Awaiting Trial, Withdrawn, Resolved, Closed, Not Retained]
         totalFee: { type: number, minimum: 0 }
         retainerAmount: { type: ["number", "null"] }
         retainerPaidDate: { type: ["string", "null"], format: date }

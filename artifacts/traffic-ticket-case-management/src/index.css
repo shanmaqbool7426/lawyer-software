@@ -1138,3 +1138,26 @@ body { font-weight: 500; font-size: 15px; -webkit-font-smoothing: auto; }
 .paper-picker-hint { font-size: 12px; }
 .auth-foot, .auth-error, .auth-ok { font-size: 13px; }
 .check-row { font-size: 13px; }
+
+/* ── Case status, jump tabs and near-appearance alerts ─────────────────── */
+.pill-disclosure-accepted { background: hsl(174 62% 90%); color: hsl(174 72% 24%); }
+
+/* Jump tabs on the case page: colourful, bold and easier to hit. */
+.case-nav-link { display:inline-flex; align-items:center; gap:6px; border:1px solid transparent; font-size:14px; font-weight:700; padding:9px 15px; border-radius:9px; letter-spacing:.01em; }
+.case-nav-link:nth-child(7n+1) { background:hsl(214 90% 94%); color:hsl(214 78% 36%); }
+.case-nav-link:nth-child(7n+2) { background:hsl(174 66% 90%); color:hsl(174 72% 24%); }
+.case-nav-link:nth-child(7n+3) { background:hsl(45 94% 88%); color:hsl(32 80% 30%); }
+.case-nav-link:nth-child(7n+4) { background:hsl(265 82% 94%); color:hsl(265 62% 40%); }
+.case-nav-link:nth-child(7n+5) { background:hsl(335 84% 93%); color:hsl(335 68% 38%); }
+.case-nav-link:nth-child(7n+6) { background:hsl(150 60% 90%); color:hsl(150 64% 24%); }
+.case-nav-link:nth-child(7n+7) { background:hsl(20 92% 92%); color:hsl(20 78% 34%); }
+.case-nav-link:hover { background:hsl(var(--accent) / .14); color:hsl(var(--accent)); }
+
+/* Cases with a court appearance within a week read as an alert. */
+.data-table tbody tr.case-row-alert { background:hsl(0 84% 97%); }
+.data-table tbody tr.case-row-alert td:first-child { box-shadow:inset 4px 0 0 hsl(var(--destructive)); }
+.appearance-alert { color:hsl(var(--destructive)); }
+.appearance-alert .muted { color:hsl(var(--destructive) / .85); }
+.appearance-alert .countdown-badge { font-weight:700; }
+.case-alert-pill { margin-left:auto; display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border-radius:999px; background:hsl(var(--destructive)); color:#fff; font-size:12px; font-weight:700; white-space:nowrap; box-shadow:0 0 0 3px hsl(var(--destructive) / .16); animation:caseAlertPulse 1.8s ease-in-out infinite; }
+@keyframes caseAlertPulse { 0%, 100% { box-shadow:0 0 0 2px hsl(var(--destructive) / .16); } 50% { box-shadow:0 0 0 6px hsl(var(--destructive) / .07); } }

@@ -14,6 +14,7 @@ import {
 export const CASE_STATUSES = [
   "Open",
   "Disclosure Requested",
+  "Disclosure Accepted",
   "Filed",
   // The court has the matter and has confirmed the filing — the confirmation
   // document sits on the file from here on.
@@ -69,6 +70,7 @@ type CaseRow = {
   intakeDate: string;
   offenceDate: string;
   responseDeadline?: string | null;
+  filedDate?: string | null;
   tickets?: Array<Partial<CaseTicket> | null> | null;
   ticketNumber?: string | null;
   citationIssuingAgency?: string | null;
@@ -316,6 +318,7 @@ export function toCase(row: CaseRow, payments: PaymentRow[] = []) {
     intakeDate:               row.intakeDate,
     offenceDate:              row.offenceDate,
     responseDeadline:         row.responseDeadline         ?? null,
+    filedDate:                row.filedDate                ?? null,
     disclosureRequestedDate:  row.disclosureRequestedDate  ?? null,
     disclosureReceivedDate:   row.disclosureReceivedDate   ?? null,
     closedDate:               row.closedDate               ?? null,
@@ -438,23 +441,42 @@ export async function getCaseRows(filters: CaseListFilters) {
     filters.sort === "updatedAt" ? { updatedAt: -1, caseNumber: -1 } : { caseNumber: -1 };
   const rows = await CaseModel.find(caseQ).sort(order).lean();
   const clientIds = Array.from(new Set(rows.map((row) => row.clientId)));
-  const clients = await ClientModel.find({ tenantId, id: { $in: clientIds } }).lean();
+  const [clients, courtDates] = await Promise.all([
+    ClientModel.find({ tenantId, id: { $in: clientIds } }).lean(),
+    CourtDateModel.find({ tenantId }).sort({ date: 1 }).lean(),
+  ]);
   const clientById = new Map(clients.map((client) => [client.id, client]));
+
+  // The register is worked by what is coming up in court, so every row carries
+  // its next upcoming appearance (if any).
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const nextAppearanceByCase = new Map<string, { date: string; time: string | null }>();
+  for (const cd of courtDates) {
+    if (!cd.date || cd.date < todayIso) continue;
+    if (!nextAppearanceByCase.has(cd.caseId)) {
+      nextAppearanceByCase.set(cd.caseId, { date: cd.date, time: cd.time ?? null });
+    }
+  }
 
   const paymentMap = await getPaymentMap(tenantId);
   const result = rows.map((row) => {
     const client = clientById.get(row.clientId);
-    return toCase(
-      {
-        ...row,
-        clientName: client?.fullName ?? "Unknown",
-        phone: client?.phone ?? null,
-        email: client?.email ?? null,
-        leadSourceChannel: client?.leadSourceChannel ?? "Other",
-        leadSourceDetail: client?.leadSourceDetail ?? null,
-      },
-      paymentMap.get(row.id),
-    );
+    const nextAppearance = nextAppearanceByCase.get(row.id);
+    return {
+      ...toCase(
+        {
+          ...row,
+          clientName: client?.fullName ?? "Unknown",
+          phone: client?.phone ?? null,
+          email: client?.email ?? null,
+          leadSourceChannel: client?.leadSourceChannel ?? "Other",
+          leadSourceDetail: client?.leadSourceDetail ?? null,
+        },
+        paymentMap.get(row.id),
+      ),
+      nextAppearanceDate: nextAppearance?.date ?? null,
+      nextAppearanceTime: nextAppearance?.time ?? null,
+    };
   });
   let filtered = result;
   // "Not Retained" is not a stored status: filter on the effective status so a
@@ -467,6 +489,18 @@ export async function getCaseRows(filters: CaseListFilters) {
     filtered = filtered.filter((item) => item.status !== "Not Retained");
   }
   if (filters.outstanding) filtered = filtered.filter((item) => item.balanceOwing > 0);
+  // "appearance" brings the matter with court closest at hand to the top; files
+  // with no date scheduled fall below them, newest case number first.
+  if (filters.sort === "appearance") {
+    filtered = [...filtered].sort((a, b) => {
+      const ad = a.nextAppearanceDate ?? "";
+      const bd = b.nextAppearanceDate ?? "";
+      if (ad && bd) return ad.localeCompare(bd) || b.caseNumber - a.caseNumber;
+      if (ad) return -1;
+      if (bd) return 1;
+      return b.caseNumber - a.caseNumber;
+    });
+  }
   return filtered;
 }
 

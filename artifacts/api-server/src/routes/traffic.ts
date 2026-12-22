@@ -538,6 +538,7 @@ router.post("/cases", async (req, res): Promise<void> => {
     intakeDate:  data.intakeDate.toISOString().slice(0, 10),
     offenceDate: data.offenceDate.toISOString().slice(0, 10),
     responseDeadline: toDayString(d.responseDeadline),
+    filedDate: toDayString(d.filedDate) ?? (data.status === "Filed" ? today() : null),
     // Citation
     tickets,
     ticketNumber:          firstTicket?.ticketNumber       ?? d.ticketNumber       ?? null,
@@ -649,6 +650,10 @@ router.patch("/cases/:id", async (req, res): Promise<void> => {
   // so it leaves "Not Retained"; picking "Not Retained" releases it again.
   const nextStatus = data.status === "Not Retained" ? ex.status : data.status;
   const nextPinned = data.status === undefined ? ex.statusPinned ?? false : data.status !== "Not Retained";
+  // Marking a matter Filed stamps today's date unless the desk typed its own.
+  const nextFiledDate = data.filedDate !== undefined
+    ? keepDate(data.filedDate, ex.filedDate)
+    : ex.filedDate ?? (data.status === "Filed" ? today() : null);
 
   const updated = await CaseModel.findOneAndUpdate(
     { id: params.data.id, tenantId },
@@ -658,6 +663,7 @@ router.patch("/cases/:id", async (req, res): Promise<void> => {
         intakeDate:  data.intakeDate  ? new Date(data.intakeDate).toISOString().slice(0, 10)  : ex.intakeDate,
         offenceDate: data.offenceDate ? new Date(data.offenceDate).toISOString().slice(0, 10) : ex.offenceDate,
         responseDeadline: keepDate(data.responseDeadline, ex.responseDeadline),
+        filedDate: nextFiledDate,
         // Citation
         ...(tickets ? { tickets } : {}),
         ticketNumber: tickets

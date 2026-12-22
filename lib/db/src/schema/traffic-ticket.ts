@@ -34,6 +34,7 @@ const caseSchema = new Schema(
     intakeDate:         { type: String, required: true },
     offenceDate:        { type: String, required: true },
     responseDeadline:   { type: String, default: null },   // deadline to respond / answer date
+    filedDate:          { type: String, default: null },   // date the matter was filed with the court
 
     // ── Citation / Ticket ────────────────────────────────────────────────────
     // One matter can carry several tickets (a client handed three notices at

@@ -91,6 +91,12 @@ export interface Case {
   /** @nullable */
   responseDeadline?: string | null;
   /** @nullable */
+  filedDate?: string | null;
+  /** Next upcoming court date, filled on the case list. */
+  nextAppearanceDate?: string | null;
+  /** @nullable */
+  nextAppearanceTime?: string | null;
+  /** @nullable */
   citationIssuingAgency?: string | null;
   /** @nullable */
   officerName?: string | null;
@@ -193,6 +199,7 @@ export interface CaseInput {
   officeCode?: string;
   courtLocation?: string;
   responseDeadline?: string;
+  filedDate?: string;
   citationIssuingAgency?: string;
   officerName?: string;
   officerBadgeNumber?: string;
@@ -249,6 +256,7 @@ export interface CaseUpdate {
   officeCode?: string;
   courtLocation?: string;
   responseDeadline?: string | null;
+  filedDate?: string | null;
   citationIssuingAgency?: string | null;
   officerName?: string | null;
   officerBadgeNumber?: string | null;
@@ -1134,6 +1142,7 @@ source?: string;
 outstanding?: boolean;
 clientId?: string;
 includeNotRetained?: boolean;
+sort?: string;
 dateFrom?: string;
 dateTo?: string;
 /**
