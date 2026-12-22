@@ -1039,3 +1039,102 @@
 .case-next-copy { color:hsl(var(--muted-foreground)); font-size:11px; margin-top:2px; }
 #case-overview, #case-documents, #case-signatures, #case-court-dates, #case-payments, #case-notes, #case-portal, #case-activity { scroll-margin-top:66px; }
 @media (max-width: 720px) { .case-nav { position:static; } .case-next-row { flex-wrap:wrap; } }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   READABILITY — heavier, clearer type for low-vision readers
+   The desk is read all day, so body copy sits at medium weight (500), the
+   micro labels are larger and the muted grey is darker for contrast. Nothing
+   here changes layout boxes; it only overrides sizes and weights above.
+══════════════════════════════════════════════════════════════════════════ */
+:root { --muted-foreground: 220 14% 33%; }
+body { font-weight: 500; font-size: 15px; -webkit-font-smoothing: auto; }
+.muted { font-weight: 500; }
+
+/* Navigation & chrome */
+.nav-link { font-size: 14px; font-weight: 600; }
+.nav-link.active { font-weight: 700; }
+.nav-label, .brand-sub { font-size: 11px; }
+.eyebrow { font-size: 11px; }
+.page-copy { font-size: 15px; }
+
+/* Section headings and labels */
+.section-title { font-size: 17px; }
+.section-kicker { font-size: 13px; }
+.form-label { font-size: 11px; color: hsl(var(--foreground) / .85); }
+.stat-label, .kpi-label, .db-kpi-label, .db-rev-label, .money-label,
+.case-strip-cell span, .portal-meta-label, .portal-block-title,
+.portal-next-label, .db-hero-eyebrow, .inv-meta-label, .team-form-label,
+.team-issued-label, .sign-terms-label, .sign-receipt-meta span,
+.sig-record-grid span, .casefile-group-title { font-size: 11px; }
+.money-label, .case-strip-cell span { letter-spacing: .05em; }
+
+/* Tables, fields and buttons */
+.data-table th { font-size: 11px; }
+.data-table td { font-size: 13.5px; }
+.mono { font-size: 12.5px; }
+.field, .select, .textarea { font-size: 13.5px; }
+.field, .select { height: 42px; }
+.button { font-size: 13px; }
+.pill { font-size: 11px; }
+
+/* Lists, cards and detail copy */
+.row-title { font-size: 14.5px; }
+.row-meta { font-size: 12.5px; }
+.row-value { font-size: 13px; }
+.stat-foot { font-size: 12.5px; }
+.doc-name { font-size: 13.5px; }
+.timeline-date { font-size: 11px; }
+.timeline-title { font-size: 13.5px; }
+.timeline-copy { font-size: 12.5px; }
+.detail-id { font-size: 12px; }
+.case-strip-cell strong { font-size: 13.5px; }
+.countdown-badge { font-size: 11px; }
+.report-line-label { font-size: 13.5px; }
+.report-line-value { font-size: 13px; }
+.empty-state p { font-size: 13px; }
+.alert-banner-row, .db-alert-row { font-size: 13px; }
+.attach-note, .attach-slot-hint, .intake-step-sub { font-size: 12.5px; }
+.attach-slot-label { font-size: 11px; }
+
+/* Dashboard */
+.db-hero-sub { font-size: 14px; }
+.db-panel-title { font-size: 16px; }
+.db-panel-sub { font-size: 12.5px; }
+.db-kpi-foot { font-size: 11.5px; }
+.db-rev-value { font-size: 15px; }
+.db-legend-item { font-size: 12px; }
+.db-priority-num { font-size: 11px; opacity: .75; }
+.db-kpi-badge { font-size: 10px; }
+
+/* Client portal and signing pages */
+.portal-sub { font-size: 14px; }
+.portal-line { font-size: 14px; }
+.portal-doc { font-size: 14px; }
+.portal-meta-value { font-size: 13.5px; }
+.portal-sum-note { font-size: 12px; }
+.portal-note, .portal-pay { font-size: 13px; }
+.portal-agreement { font-size: 14px; }
+.portal-invoice-total { font-size: 13.5px; }
+.portal-invoice-meta { font-size: 12px; }
+.portal-invoice-item { font-size: 12.5px; }
+.portal-signed p { font-size: 13.5px; }
+.portal-foot { font-size: 12.5px; }
+.sign-legal, .sig-notice { font-size: 12px; }
+.sig-record-terms { font-size: 13px; }
+
+/* Team, casefile and auth */
+.team-name { font-size: 14px; }
+.team-email { font-size: 12.5px; }
+.team-tag, .team-seen { font-size: 10.5px; }
+.team-check, .team-picker-copy { font-size: 12.5px; }
+.team-form-copy, .team-form-hint, .team-issued-foot { font-size: 12px; }
+.casefile-slot-label { font-size: 13px; }
+.casefile-slot-hint { font-size: 11.5px; }
+.casefile-badge { font-size: 11px; }
+.casefile-chip, .casefile-add, .casefile-more { font-size: 12px; }
+.casefile-intake-copy strong { font-size: 13.5px; }
+.casefile-intake-copy span { font-size: 12px; }
+.paper-item-name, .casefile-tile-name { font-size: 12px; }
+.paper-picker-hint { font-size: 12px; }
+.auth-foot, .auth-error, .auth-ok { font-size: 13px; }
+.check-row { font-size: 13px; }
