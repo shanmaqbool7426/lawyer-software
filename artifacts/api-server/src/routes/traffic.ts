@@ -303,7 +303,12 @@ router.get("/dashboard", async (req, res): Promise<void> => {
     // Money follows the cash, not the status: a file counts as collected once
     // the payment is recorded and as receivable while it is not, even if the
     // status has already moved to Resolved/Closed (statuses are updated later).
-    totalFees: allCases.reduce((sum, item) => sum + Number(item.totalFee), 0),
+    // Files with $0 received are not retained yet: they carry no fee value until
+    // a real payment arrives, so they stay out of billed totals and receivables.
+    totalFees: allCases.reduce(
+      (sum, item) => sum + (Number(item.amountReceived) > 0 ? Number(item.totalFee) : 0),
+      0,
+    ),
     totalCollected: allCases.reduce((sum, item) => sum + Number(item.amountReceived), 0),
     outstandingBalance: allCases.reduce((sum, item) => sum + Number(item.balanceOwing), 0),
     dueFollowUps: due.length,
@@ -2739,7 +2744,8 @@ publicRouter.get("/portal/:token", async (req, res): Promise<void> => {
   const summary = cases.reduce(
     (acc, caseItem) => {
       const totals = caseTotals(caseItem, payments.filter((payment) => payment.caseId === caseItem.id) as any);
-      acc.totalOwed += totals.totalOwed;
+      // Only retained files (something received) are owed to the firm.
+      if (totals.amountReceived > 0) acc.totalOwed += totals.totalOwed;
       acc.amountReceived += totals.amountReceived;
       acc.balanceOwing += totals.balanceOwing;
       acc.creditBalance += totals.creditBalance;

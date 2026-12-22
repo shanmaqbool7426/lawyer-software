@@ -178,6 +178,11 @@ const round2 = (value: number) => Math.round(value * 100) / 100;
  * Rules: voided rows are ignored (they never happened), refunds reduce the
  * total, and the fee is fee + disbursements. Money beyond the fee is a client
  * credit, not a rounding error to be swallowed.
+ *
+ * A file is only retained once some money has actually landed: at $0 received
+ * the client has not signed, so nothing is receivable yet. The moment a real
+ * payment arrives the full fee becomes owed and the balance is the fee less
+ * what came in. This keeps unretained leads out of receivables and revenue.
  */
 export function caseTotals(
   row: { totalFee?: number | string | null; disbursements?: number | string | null },
@@ -191,15 +196,17 @@ export function caseTotals(
     .filter((payment) => payment.isRefund)
     .reduce((sum, payment) => sum + asNumber(payment.amount), 0);
   const amountReceived = round2(grossReceived - refunded);
+  const retained = amountReceived > 0;
   const totalOwed = round2(asNumber(row.totalFee) + asNumber(row.disbursements ?? 0));
   return {
     totalOwed,
     grossReceived: round2(grossReceived),
     refunded: round2(refunded),
     amountReceived,
-    balanceOwing: Math.max(round2(totalOwed - amountReceived), 0),
-    creditBalance: Math.max(round2(amountReceived - totalOwed), 0),
-    isFullyPaid: amountReceived >= totalOwed,
+    retained,
+    balanceOwing: retained ? Math.max(round2(totalOwed - amountReceived), 0) : 0,
+    creditBalance: retained ? Math.max(round2(amountReceived - totalOwed), 0) : 0,
+    isFullyPaid: retained && amountReceived >= totalOwed,
   };
 }
 
@@ -377,7 +384,10 @@ export async function getCaseRows(filters: CaseListFilters) {
     : null;
 
   const caseQ: Record<string, unknown> = { tenantId, isDeleted: false };
-  if (filters.status) caseQ.status = filters.status;
+  // "Not Retained" is a ledger status (nothing received yet), not a stored
+  // workflow status, so it is applied after the money is netted below.
+  const wantsNotRetained = filters.status === "Not Retained";
+  if (filters.status && !wantsNotRetained) caseQ.status = filters.status;
   if (filters.dateFrom || filters.dateTo) {
     const range: Record<string, unknown> = {};
     if (filters.dateFrom) range.$gte = filters.dateFrom;
@@ -439,7 +449,10 @@ export async function getCaseRows(filters: CaseListFilters) {
       paymentMap.get(row.id),
     );
   });
-  return filters.outstanding ? result.filter((item) => item.balanceOwing > 0) : result;
+  let filtered = result;
+  if (wantsNotRetained) filtered = filtered.filter((item) => item.amountReceived <= 0);
+  if (filters.outstanding) filtered = filtered.filter((item) => item.balanceOwing > 0);
+  return filtered;
 }
 
 export async function getCaseDetail(tenantId: string, id: string) {

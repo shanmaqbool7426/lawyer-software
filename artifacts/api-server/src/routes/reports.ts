@@ -135,19 +135,23 @@ async function buildAnalytics(tenantId: string, from: string, to: string) {
   // period total disagree with the lifetime total — the same book, two answers.
   const liveCaseIds = new Set(cases.map((row) => row.id));
   const receipts = (payments as unknown as PaymentLite[]).filter(
-    (p) => !p.isVoided && liveCaseIds.has(p.caseId),
+    (p) => !p.isVoided && liveCaseIds.has(p.caseId) && Number(p.amount ?? 0) > 0,
   );
   const receiptValue = (p: PaymentLite) => (p.isRefund ? -Number(p.amount ?? 0) : Number(p.amount ?? 0));
+  // A file joins the report book only once money has actually been received.
+  // At $0 received the client has not signed, so its fee is not revenue or
+  // receivable yet; the first real payment makes the whole matter count.
+  const retainedCases = cases.filter((c) => Number(c.amountReceived ?? 0) > 0);
 
   // ── caseload ───────────────────────────────────────────────────────────────
-  const closedCases = cases.filter((c) => isClosedStatus(c.status));
-  const openCases = cases.filter((c) => !isClosedStatus(c.status));
+  const closedCases = retainedCases.filter((c) => isClosedStatus(c.status));
+  const openCases = retainedCases.filter((c) => !isClosedStatus(c.status));
   const caseload = {
-    total: cases.length,
+    total: retainedCases.length,
     open: openCases.length,
     closed: closedCases.length,
-    openedInPeriod: cases.filter((c) => inRange(c.intakeDate, from, to)).length,
-    closedInPeriod: cases.filter((c) => inRange(c.closedDate, from, to)).length,
+    openedInPeriod: retainedCases.filter((c) => inRange(c.intakeDate, from, to)).length,
+    closedInPeriod: retainedCases.filter((c) => inRange(c.closedDate, from, to)).length,
   };
 
   // ── money ──────────────────────────────────────────────────────────────────
@@ -161,16 +165,16 @@ async function buildAnalytics(tenantId: string, from: string, to: string) {
     if (monthKeys.length > 24) break;
   }
 
-  const billedAllTime = cases.reduce((sum, row) => sum + writtenOf(row), 0);
-  const collectedAllTime = cases.reduce((sum, row) => sum + Number(row.amountReceived ?? 0), 0);
-  const owing = cases.filter((row) => Number(row.balanceOwing) > 0);
+  const billedAllTime = retainedCases.reduce((sum, row) => sum + writtenOf(row), 0);
+  const collectedAllTime = retainedCases.reduce((sum, row) => sum + Number(row.amountReceived ?? 0), 0);
+  const owing = retainedCases.filter((row) => Number(row.balanceOwing) > 0);
   const outstanding = owing.reduce((sum, row) => sum + Number(row.balanceOwing), 0);
   const outstandingOnClosed = owing
     .filter((row) => isClosedStatus(row.status))
     .reduce((sum, row) => sum + Number(row.balanceOwing), 0);
 
   const money = {
-    written: round2(cases.filter((c) => inRange(c.intakeDate, from, to)).reduce((sum, c) => sum + writtenOf(c), 0)),
+    written: round2(retainedCases.filter((c) => inRange(c.intakeDate, from, to)).reduce((sum, c) => sum + writtenOf(c), 0)),
     collected: round2(
       receipts.filter((p) => inRange(dayOf(p.date), from, to)).reduce((sum, p) => sum + receiptValue(p), 0),
     ),
@@ -182,7 +186,7 @@ async function buildAnalytics(tenantId: string, from: string, to: string) {
     byMonth: monthKeys.map((key) => ({
       month: key,
       label: monthLabel(key),
-      written: round2(cases.filter((c) => dayOf(c.intakeDate).slice(0, 7) === key).reduce((sum, c) => sum + writtenOf(c), 0)),
+      written: round2(retainedCases.filter((c) => dayOf(c.intakeDate).slice(0, 7) === key).reduce((sum, c) => sum + writtenOf(c), 0)),
       collected: round2(
         receipts.filter((p) => dayOf(p.date).slice(0, 7) === key).reduce((sum, p) => sum + receiptValue(p), 0),
       ),
@@ -231,7 +235,7 @@ async function buildAnalytics(tenantId: string, from: string, to: string) {
   };
 
   // ── resolutions ────────────────────────────────────────────────────────────
-  const resolved = cases.filter((row) => (row.outcome ?? "").trim().length > 0);
+  const resolved = retainedCases.filter((row) => (row.outcome ?? "").trim().length > 0);
   const verdicts: Record<OutcomeVerdict, number> = { favourable: 0, guilty: 0, other: 0 };
   for (const row of resolved) verdicts[classifyOutcome(row.outcome ?? "")] += 1;
   const withPoints = resolved.filter((row) => row.demeritPoints !== null && row.demeritPoints !== undefined);
@@ -242,7 +246,7 @@ async function buildAnalytics(tenantId: string, from: string, to: string) {
     other: verdicts.other,
     favourableRate: resolved.length > 0 ? round1((verdicts.favourable / resolved.length) * 100) : 0,
     // A reduction is a separate win from a withdrawal, and firms quote both.
-    reduced: cases.filter((row) => (row.reducedCharge ?? "").trim().length > 0).length,
+    reduced: retainedCases.filter((row) => (row.reducedCharge ?? "").trim().length > 0).length,
     pointsRecorded: withPoints.length,
     pointsImposed: withPoints.reduce((sum, row) => sum + Number(row.demeritPoints ?? 0), 0),
     noPoints: withPoints.filter((row) => Number(row.demeritPoints) === 0).length,
@@ -251,7 +255,7 @@ async function buildAnalytics(tenantId: string, from: string, to: string) {
 
   // ── mix ────────────────────────────────────────────────────────────────────
   const staff = new Map<string, { label: string; open: number; closed: number; outstanding: number; collected: number }>();
-  for (const row of cases) {
+  for (const row of retainedCases) {
     const label = (row.assignedTo ?? "").trim();
     if (!label) continue;
     const key = label.toLowerCase();
@@ -271,8 +275,8 @@ async function buildAnalytics(tenantId: string, from: string, to: string) {
     outcomes,
     // Every aged balance, for the CSV. Stripped from the JSON payload below.
     agingAll,
-    topCharges: groupCounts(cases.map((row) => row.statuteCode), 6),
-    courts: groupCounts(cases.map((row) => row.courtLocation), 5),
+    topCharges: groupCounts(retainedCases.map((row) => row.statuteCode), 6),
+    courts: groupCounts(retainedCases.map((row) => row.courtLocation), 5),
     workload: Array.from(staff.values())
       .map((row) => ({ ...row, outstanding: round2(row.outstanding), collected: round2(row.collected) }))
       .sort((a, b) => b.open - a.open || b.closed - a.closed)
@@ -331,7 +335,7 @@ async function buildCollections(tenantId: string, from: string, to: string) {
   // screen hides those files, so the day book must too.
   const liveCaseIds = new Set(cases.map((row) => row.id));
   const scoped = (payments as unknown as MoneyRow[]).filter((row) => liveCaseIds.has(row.caseId));
-  const live = scoped.filter((row) => !row.isVoided);
+  const live = scoped.filter((row) => !row.isVoided && Number(row.amount ?? 0) > 0);
   const inPeriod = live.filter((row) => inRange(dayOf(row.date), from, to));
   const receipts = inPeriod.filter((row) => !row.isRefund);
   const refunds = inPeriod.filter((row) => row.isRefund);
