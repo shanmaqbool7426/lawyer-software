@@ -1253,12 +1253,12 @@ function PaymentsEditor({ payments, onSave, onDelete, testIdPrefix = '', showEmp
                   {!p.isRefund && <div className="form-field"><label className="form-label">Allocation</label><select className="select" data-testid={`${testIdPrefix}select-edit-payment-allocation-${p.id}`} value={form.allocationType} onChange={(e) => setForm({ ...form, allocationType: e.target.value })}><option>Installment</option><option>Retainer</option><option>Final Payment</option><option>Disbursement</option><option>General</option></select></div>}
                 </div>
                 {!p.isRefund && <div className="form-grid" style={{ marginTop: 10 }}>
-                  <div className="form-field"><label className="form-label">Received by <span className="muted">(required)</span></label><input className="field" data-testid={`${testIdPrefix}input-edit-payment-received-by-${p.id}`} value={form.receivedBy} onChange={(e) => setForm({ ...form, receivedBy: e.target.value })} /></div>
+                  <div className="form-field"><label className="form-label">Received by</label><input className="field" data-testid={`${testIdPrefix}input-edit-payment-received-by-${p.id}`} value={form.receivedBy} onChange={(e) => setForm({ ...form, receivedBy: e.target.value })} /></div>
                   <div className="form-field"><label className="form-label">Reference</label><input className="field" data-testid={`${testIdPrefix}input-edit-payment-reference-${p.id}`} value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} placeholder="Cheque / transaction no." /></div>
                 </div>}
                 <input className="field" style={{ marginTop: 10 }} data-testid={`${testIdPrefix}input-edit-payment-note-${p.id}`} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder="Note" />
                 <div style={{ display: 'flex', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
-                  <button type="button" className="button button-primary" style={{ minHeight: 28, padding: '0 12px', fontSize: 11 }} data-testid={`${testIdPrefix}button-save-payment-${p.id}`} disabled={busy || !form.amount || !form.date || (!p.isRefund && !form.receivedBy.trim())} onClick={() => save(p)}>{busy ? <Loader2 className="animate-spin" size={13} /> : <Check size={13} />} Save payment</button>
+                  <button type="button" className="button button-primary" style={{ minHeight: 28, padding: '0 12px', fontSize: 11 }} data-testid={`${testIdPrefix}button-save-payment-${p.id}`} disabled={busy || !form.amount || !form.date} onClick={() => save(p)}>{busy ? <Loader2 className="animate-spin" size={13} /> : <Check size={13} />} Save payment</button>
                   <button type="button" className="button button-ghost" style={{ minHeight: 28, padding: '0 12px', fontSize: 11 }} onClick={() => { setEditingId(''); setError(''); }}>Cancel</button>
                 </div>
                 {error && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }} data-testid={`${testIdPrefix}error-edit-payment-${p.id}`}>{error}</div>}
@@ -1372,14 +1372,14 @@ function CaseDetailPage() {
       } }); };
   const addPayment = () => {
     const receivedBy = paymentForm.receivedBy.trim();
-    if (!paymentForm.amount || !receivedBy) return;
+    if (!paymentForm.amount) return;
     const amount = Number(paymentForm.amount);
     const total = item?.totalOwed ?? amount;
     // At $0 received the file is not retained yet, so the first payment is
     // measured against the quoted fee rather than the $0 receivable.
     const balanceBefore = Number(item?.amountReceived || 0) > 0 ? (item?.balanceOwing ?? total) : total;
     setLastPayment(null);
-    payment.mutate({ id, data: { amount, date: paymentForm.date, method: paymentForm.method, note: paymentForm.note || undefined, reference: paymentForm.reference.trim() || undefined, allocationType: paymentForm.allocationType as 'Retainer' | 'Installment' | 'Final Payment' | 'Disbursement' | 'General', receivedBy } }, {
+    payment.mutate({ id, data: { amount, date: paymentForm.date, method: paymentForm.method, note: paymentForm.note || undefined, reference: paymentForm.reference.trim() || undefined, allocationType: paymentForm.allocationType as 'Retainer' | 'Installment' | 'Final Payment' | 'Disbursement' | 'General', receivedBy: receivedBy || undefined } }, {
       onSuccess: (recorded) => {
         queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(id) });
         queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() });
@@ -2688,11 +2688,11 @@ function CaseDetailPage() {
             </div>
             <div className="form-grid" style={{ marginTop: 12 }}>
               <div className="form-field"><label className="form-label">Allocation</label><select className="select" data-testid="select-payment-allocation" value={paymentForm.allocationType} onChange={(e) => setPaymentForm({ ...paymentForm, allocationType: e.target.value })}><option>Installment</option><option>Retainer</option><option>Final Payment</option><option>Disbursement</option><option>General</option></select></div>
-              <div className="form-field"><label className="form-label">Received by <span className="muted">(required)</span></label><input className="field" data-testid="input-payment-received-by" value={paymentForm.receivedBy} onChange={(e) => setPaymentForm({ ...paymentForm, receivedBy: e.target.value })} placeholder="Who handled the money?" /><div className="muted" style={{ fontSize: 10, marginTop: 5 }}>Printed on the receipt and counted in the day book.</div></div>
+              <div className="form-field"><label className="form-label">Received by</label><input className="field" data-testid="input-payment-received-by" value={paymentForm.receivedBy} onChange={(e) => setPaymentForm({ ...paymentForm, receivedBy: e.target.value })} placeholder="Who handled the money? (optional)" /><div className="muted" style={{ fontSize: 10, marginTop: 5 }}>Optional — printed on the receipt and counted in the day book if entered.</div></div>
             </div>
             <input className="field" style={{ marginTop: 12 }} data-testid="input-payment-reference" value={paymentForm.reference} onChange={(e) => setPaymentForm({ ...paymentForm, reference: e.target.value })} placeholder="Reference / transaction no. (optional)" />
             <input className="field" style={{ marginTop: 12 }} data-testid="input-payment-note" value={paymentForm.note} onChange={(e) => setPaymentForm({ ...paymentForm, note: e.target.value })} placeholder="Optional note" />
-            <button className="button button-primary" data-testid="button-record-payment" disabled={payment.isPending || !paymentForm.amount || !paymentForm.receivedBy.trim()} onClick={addPayment}>{payment.isPending ? <Loader2 className="animate-spin" size={15} /> : <Plus size={15} />} Record payment</button>
+            <button className="button button-primary" data-testid="button-record-payment" disabled={payment.isPending || !paymentForm.amount} onClick={addPayment}>{payment.isPending ? <Loader2 className="animate-spin" size={15} /> : <Plus size={15} />} Record payment</button>
             {payment.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }} data-testid="error-record-payment">{apiErrorText(payment.error, 'Payment was not recorded.')}</div>}
           </div>}
         </section>

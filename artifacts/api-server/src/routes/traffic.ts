@@ -768,16 +768,12 @@ router.post("/cases/:id/payments", async (req, res): Promise<void> => {
     return;
   }
   const data = parsed.data as any;
-  // The money has to be traceable: a ledger row without a method cannot be
-  // reconciled against the bank, and one without a name cannot be defended.
+  // The money has to be traceable to how it arrived; "received by" is kept
+  // when the desk enters it but is not required to record the payment.
   const method = String(data.method ?? "").trim();
   const receivedBy = String(data.receivedBy ?? "").trim();
   if (!method) {
     res.status(422).json({ error: "Record how the money arrived — cash, cheque, e-transfer, card." });
-    return;
-  }
-  if (!receivedBy) {
-    res.status(422).json({ error: "Record who received the money." });
     return;
   }
   const paymentDate = data.date instanceof Date ? data.date.toISOString().slice(0, 10) : data.date;
@@ -792,7 +788,7 @@ router.post("/cases/:id/payments", async (req, res): Promise<void> => {
     method,
     reference:      data.reference      || null,
     allocationType: data.allocationType || "General",
-    receivedBy,
+    receivedBy:    receivedBy || null,
     note:           data.note           || null,
     isVoided:       false,
     isRefund:       false,
@@ -869,7 +865,6 @@ router.patch("/cases/:id/payments/:paymentId", async (req, res): Promise<void> =
   const method = body.method !== undefined ? String(body.method ?? "").trim() : String(existing.method ?? "");
   const receivedBy = body.receivedBy !== undefined ? String(body.receivedBy ?? "").trim() : String(existing.receivedBy ?? "");
   if (!method) { res.status(422).json({ error: "Record how the money arrived — cash, cheque, e-transfer, card." }); return; }
-  if (!existing.isRefund && !receivedBy) { res.status(422).json({ error: "Record who received the money." }); return; }
   const allocationType = body.allocationType !== undefined && !existing.isRefund
     ? String(body.allocationType ?? "").trim() || "General"
     : (existing.allocationType ?? "General");

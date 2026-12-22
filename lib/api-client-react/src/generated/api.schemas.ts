@@ -338,7 +338,7 @@ export interface PaymentInput {
   method: string;
   reference?: string;
   allocationType?: 'Retainer' | 'Installment' | 'Final Payment' | 'Disbursement' | 'General';
-  receivedBy: string;
+  receivedBy?: string;
   note?: string;
 }
 

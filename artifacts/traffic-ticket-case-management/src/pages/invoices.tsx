@@ -871,7 +871,6 @@ export function InvoiceDetailPage() {
 
   // Mark paid with the money details the ledger needs to raise a receipt.
   const settleInvoice = () => {
-    if (!settleForm.receivedBy.trim()) return;
     setNotice(null);
     updateStatus.mutate(
       {
@@ -880,7 +879,7 @@ export function InvoiceDetailPage() {
           status: 'paid',
           date: settleForm.date,
           method: settleForm.method,
-          receivedBy: settleForm.receivedBy.trim(),
+          receivedBy: settleForm.receivedBy.trim() || undefined,
         },
       },
       {
@@ -1112,10 +1111,10 @@ export function InvoiceDetailPage() {
             </select>
           </div>
           <div className="form-field" style={{ width: 195 }}>
-            <label className="form-label">Received by <span className="muted">(required)</span></label>
-            <input className="field" data-testid="input-settle-received-by" autoFocus value={settleForm.receivedBy} onChange={(e) => setSettleForm({ ...settleForm, receivedBy: e.target.value })} placeholder="Who handled the money?" />
+            <label className="form-label">Received by</label>
+            <input className="field" data-testid="input-settle-received-by" autoFocus value={settleForm.receivedBy} onChange={(e) => setSettleForm({ ...settleForm, receivedBy: e.target.value })} placeholder="Who handled the money? (optional)" />
           </div>
-          <button className="button button-accent" data-testid="button-confirm-settle" disabled={updateStatus.isPending || !settleForm.receivedBy.trim()} onClick={settleInvoice}>
+          <button className="button button-accent" data-testid="button-confirm-settle" disabled={updateStatus.isPending} onClick={settleInvoice}>
             {updateStatus.isPending ? <Loader2 className="animate-spin" size={14} /> : <Check size={14} />} Record receipt &amp; mark paid
           </button>
           <button className="button button-ghost" onClick={() => setSettling(false)}>Cancel</button>

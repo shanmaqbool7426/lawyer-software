@@ -720,10 +720,6 @@ router.patch("/invoices/:id/status", async (req, res): Promise<void> => {
           res.status(422).json({ error: "Record how the money arrived — cash, cheque, e-transfer, card." });
           return;
         }
-        if (!receivedBy) {
-          res.status(422).json({ error: "Record who received the money." });
-          return;
-        }
         // If the case already holds more money than it owes, this cash is on the
         // books already — adding the invoice total would count it twice.
         const livePayments = await PaymentModel.find({ tenantId, caseId: existing.caseId, isVoided: false })
@@ -750,7 +746,7 @@ router.patch("/invoices/:id/status", async (req, res): Promise<void> => {
           method,
           reference: label,
           allocationType: "Final Payment",
-          receivedBy,
+          receivedBy: receivedBy || null,
           note: `Invoice ${label} settled`,
           isVoided: false,
           isRefund: false,

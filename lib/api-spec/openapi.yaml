@@ -1429,7 +1429,7 @@ components:
         invoiceCreated: { type: boolean, description: True when the payment opened a new invoice }
     PaymentInput:
       type: object
-      required: [amount, date, method, receivedBy]
+      required: [amount, date, method]
       properties:
         amount: { type: number, minimum: 0.01 }
         date: { type: string, format: date }
