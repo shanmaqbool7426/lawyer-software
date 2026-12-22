@@ -54,6 +54,9 @@ export type CaseListFilters = {
   outstanding?: boolean;
   dateFrom?: string;
   dateTo?: string;
+  // The register hides files that have not been retained yet; explicit filters
+  // (or a search) ask for them back.
+  hideNotRetained?: boolean;
   // "updatedAt" lists the most recently touched matters first; anything else
   // keeps the register's newest-case-number order.
   sort?: string;
@@ -101,6 +104,7 @@ type CaseRow = {
   victimSurcharge?: number | null;
   disbursements?: number | null;
   status: string;
+  statusPinned?: boolean | null;
   outcome?: string | null;
   reducedCharge?: string | null;
   courtFineAmount?: number | null;
@@ -264,6 +268,9 @@ export function toCase(row: CaseRow, payments: PaymentRow[] = []) {
   const disbursements = asNumber(row.disbursements ?? 0);
   const tickets = caseTickets(row);
   const firstTicket = tickets[0];
+  // Nothing received yet reads "Not Retained" until the desk picks a workflow
+  // status on the case itself; once money lands the stored status always wins.
+  const status = money.retained || row.statusPinned ? row.status : "Not Retained";
   return {
     id:           row.id,
     caseNumber:   row.caseNumber,
@@ -326,7 +333,7 @@ export function toCase(row: CaseRow, payments: PaymentRow[] = []) {
     creditBalance:   money.creditBalance,
     isFullyPaid:     money.isFullyPaid,
     // Outcome
-    status:           row.status,
+    status,
     outcome:          row.outcome          ?? null,
     reducedCharge:    row.reducedCharge    ?? null,
     courtFineAmount:  row.courtFineAmount  ?? null,
@@ -450,7 +457,15 @@ export async function getCaseRows(filters: CaseListFilters) {
     );
   });
   let filtered = result;
-  if (wantsNotRetained) filtered = filtered.filter((item) => item.amountReceived <= 0);
+  // "Not Retained" is not a stored status: filter on the effective status so a
+  // file reads it only while nothing is received and no status was pinned.
+  if (filters.status === "Not Retained") {
+    filtered = filtered.filter((item) => item.status === "Not Retained");
+  } else if (filters.status) {
+    filtered = filtered.filter((item) => item.status === filters.status);
+  } else if (filters.hideNotRetained) {
+    filtered = filtered.filter((item) => item.status !== "Not Retained");
+  }
   if (filters.outstanding) filtered = filtered.filter((item) => item.balanceOwing > 0);
   return filtered;
 }

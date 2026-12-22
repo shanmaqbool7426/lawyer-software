@@ -353,6 +353,10 @@ paths:
           schema:
             type: string
         - in: query
+          name: includeNotRetained
+          schema:
+            type: boolean
+        - in: query
           name: dateFrom
           schema:
             type: string
@@ -1384,7 +1388,7 @@ components:
         partType: { type: ["string", "null"] }
         status:
           type: string
-          enum: [Open, Disclosure Requested, Filed, Confirmed, Resummoned, Awaiting Trial, Withdrawn, Resolved, Closed]
+          enum: [Open, Disclosure Requested, Filed, Confirmed, Resummoned, Awaiting Trial, Withdrawn, Resolved, Closed, Not Retained]
         totalFee: { type: number, minimum: 0 }
         retainerAmount: { type: ["number", "null"] }
         retainerPaidDate: { type: ["string", "null"], format: date }

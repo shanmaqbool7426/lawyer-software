@@ -101,6 +101,9 @@ const caseSchema = new Schema(
 
     // ── Case outcome ─────────────────────────────────────────────────────────
     status:              { type: String, required: true, default: "Open" },
+    // Workflow status the desk picked on a file with nothing received yet. Without
+    // this the file reads "Not Retained" until the first payment lands.
+    statusPinned:        { type: Boolean, default: false },
     outcome:             { type: String, default: null }, // "Withdrawn" | "Guilty" | "Not Guilty" | "Plea Bargain" | "Amended" | "Dismissed" | "Diverted"
     reducedCharge:       { type: String, default: null }, // if amended, what it was reduced to
     courtFineAmount:     { type: Number, default: null }, // fine imposed by court on client

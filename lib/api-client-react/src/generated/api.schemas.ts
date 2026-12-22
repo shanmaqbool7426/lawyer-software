@@ -1133,6 +1133,7 @@ status?: string;
 source?: string;
 outstanding?: boolean;
 clientId?: string;
+includeNotRetained?: boolean;
 dateFrom?: string;
 dateTo?: string;
 /**

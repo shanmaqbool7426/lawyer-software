@@ -464,13 +464,20 @@ router.get("/cases", async (req, res): Promise<void> => {
     res.status(400).json({ error: parsed.error.message });
     return;
   }
-  const { page: rawPage, limit: rawLimit, dateFrom, dateTo, ...caseFilters } = parsed.data;
+  const { page: rawPage, limit: rawLimit, dateFrom, dateTo, includeNotRetained, ...caseFilters } = parsed.data;
   const page = Math.max(1, Math.floor(rawPage ?? 1));
   const limit = Math.min(100, Math.max(1, Math.floor(rawLimit ?? 20)));
+  // Files that have not been retained yet stay out of the default register; a
+  // search or any filter brings them back into view.
+  const showNotRetained =
+    includeNotRetained === true ||
+    Boolean(caseFilters.search || caseFilters.status || caseFilters.source || caseFilters.clientId || caseFilters.outstanding) ||
+    Boolean(dateFrom || dateTo);
 
   const allCases = await getCaseRows({
     ...caseFilters,
     tenantId,
+    hideNotRetained: !showNotRetained,
     dateFrom: dateFrom?.toISOString().slice(0, 10),
     dateTo: dateTo?.toISOString().slice(0, 10),
     sort: typeof req.query.sort === "string" ? req.query.sort : undefined,
@@ -638,6 +645,11 @@ router.patch("/cases/:id", async (req, res): Promise<void> => {
   const tickets = data.tickets !== undefined ? normaliseTickets(data.tickets) : undefined;
   const firstTicket = tickets?.[0];
 
+  // Picking a workflow status on a file with nothing received pins that status
+  // so it leaves "Not Retained"; picking "Not Retained" releases it again.
+  const nextStatus = data.status === "Not Retained" ? ex.status : data.status;
+  const nextPinned = data.status === undefined ? ex.statusPinned ?? false : data.status !== "Not Retained";
+
   const updated = await CaseModel.findOneAndUpdate(
     { id: params.data.id, tenantId },
     {
@@ -693,7 +705,8 @@ router.patch("/cases/:id", async (req, res): Promise<void> => {
         victimSurcharge:  keep(data.victimSurcharge,  ex.victimSurcharge),
         disbursements:    keep(data.disbursements,    ex.disbursements),
         // Outcome
-        status:           keep(data.status,           ex.status),
+        status:           keep(nextStatus,           ex.status),
+        statusPinned:     nextPinned,
         outcome:          keep(data.outcome,          ex.outcome),
         reducedCharge:    keep(data.reducedCharge,    ex.reducedCharge),
         courtFineAmount:  keep(data.courtFineAmount,  ex.courtFineAmount),
@@ -717,8 +730,21 @@ router.patch("/cases/:id", async (req, res): Promise<void> => {
     res.status(404).json({ error: "Case not found" });
     return;
   }
-  if (data.status && data.status !== existing.status) {
-    await createAuditNote(tenantId, existing.id, `Status changed from ${existing.status} to ${data.status}`);
+  if (data.status !== undefined) {
+    if (data.status === "Not Retained") {
+      if (ex.statusPinned) {
+        await createAuditNote(tenantId, existing.id, "Status set to Not Retained");
+      }
+    } else if (data.status !== existing.status) {
+      await createAuditNote(tenantId, existing.id, `Status changed from ${existing.status} to ${data.status}`);
+    } else if (!ex.statusPinned) {
+      // Same stored status, but the file was reading "Not Retained" until now.
+      const priorPayments = await PaymentModel.find({ tenantId, caseId: existing.id }).lean();
+      const priorMoney = caseTotals(existing as any, priorPayments as any);
+      if (priorMoney.amountReceived <= 0) {
+        await createAuditNote(tenantId, existing.id, `Status changed from Not Retained to ${data.status}`);
+      }
+    }
   }
   // The mirror's title and location are read from the case, so a changed court
   // or room has to flow back into the calendar row.
