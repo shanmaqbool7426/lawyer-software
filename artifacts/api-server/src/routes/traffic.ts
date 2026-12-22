@@ -820,6 +820,105 @@ router.post("/cases/:id/payments", async (req, res): Promise<void> => {
   });
 });
 
+// ── PATCH /cases/:id/payments/:paymentId ──────────────────────────────────────
+// The desk sometimes records the wrong amount, date, method or payee. Editing
+// keeps the receipt number and the audit trail, and re-checks the invoice.
+router.patch("/cases/:id/payments/:paymentId", async (req, res): Promise<void> => {
+  const tenantId = tenantOf(res);
+  const { id: caseId, paymentId } = req.params;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const payment = await PaymentModel.findOne({ id: paymentId, caseId, tenantId }).lean();
+  if (!payment) { res.status(404).json({ error: "Payment not found" }); return; }
+  const existing = payment as any;
+
+  const nextAmount = body.amount !== undefined ? Number(body.amount) : Number(existing.amount);
+  if (!Number.isFinite(nextAmount) || nextAmount <= 0) {
+    res.status(422).json({ error: "Payment amount must be greater than zero." });
+    return;
+  }
+  if (existing.isRefund) {
+    const original = existing.refundForId
+      ? await PaymentModel.findOne({ id: existing.refundForId, tenantId }).lean()
+      : null;
+    const cap = original ? Number((original as any).amount) : Number(existing.amount);
+    const siblings = await PaymentModel.find({
+      tenantId,
+      caseId,
+      refundForId: existing.refundForId ?? "__none__",
+      isVoided: false,
+      id: { $ne: paymentId },
+    }).lean();
+    const already = siblings.reduce((sum, row) => sum + Number((row as any).amount), 0);
+    if (already + nextAmount > cap + 0.005) {
+      res.status(422).json({ error: "Total refunds cannot exceed the payment they reverse." });
+      return;
+    }
+  }
+  const nextDate = body.date !== undefined
+    ? (body.date instanceof Date ? body.date.toISOString().slice(0, 10) : String(body.date).slice(0, 10))
+    : existing.date;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
+    res.status(422).json({ error: "Payment date is not valid." });
+    return;
+  }
+  const method = body.method !== undefined ? String(body.method ?? "").trim() : String(existing.method ?? "");
+  const receivedBy = body.receivedBy !== undefined ? String(body.receivedBy ?? "").trim() : String(existing.receivedBy ?? "");
+  if (!method) { res.status(422).json({ error: "Record how the money arrived — cash, cheque, e-transfer, card." }); return; }
+  if (!existing.isRefund && !receivedBy) { res.status(422).json({ error: "Record who received the money." }); return; }
+  const allocationType = body.allocationType !== undefined && !existing.isRefund
+    ? String(body.allocationType ?? "").trim() || "General"
+    : (existing.allocationType ?? "General");
+  const reference = body.reference !== undefined ? (String(body.reference ?? "").trim() || null) : (existing.reference ?? null);
+  const note = body.note !== undefined ? (String(body.note ?? "").trim() || null) : (existing.note ?? null);
+
+  await PaymentModel.findOneAndUpdate(
+    { id: paymentId, tenantId },
+    { $set: { amount: nextAmount, date: nextDate, method, allocationType, receivedBy: receivedBy || null, reference, note, updatedAt: new Date() } },
+  ).lean();
+
+  const changes: string[] = [];
+  if (nextAmount !== Number(existing.amount)) changes.push(`$${Number(existing.amount).toFixed(2)} → $${nextAmount.toFixed(2)}`);
+  if (nextDate !== existing.date) changes.push(`date ${existing.date} → ${nextDate}`);
+  if (method !== (existing.method ?? "")) changes.push(`method ${existing.method ?? "—"} → ${method}`);
+  if (receivedBy !== (existing.receivedBy ?? "")) changes.push(`received by ${existing.receivedBy ?? "—"} → ${receivedBy || "—"}`);
+  const label = existing.isRefund ? "Refund" : "Payment";
+  await createAuditNote(tenantId, caseId,
+    `${label}${existing.receiptNumber ? ` ${existing.receiptNumber}` : ""} updated${changes.length ? ` — ${changes.join(", ")}` : ""}.`);
+  await reconcileCaseInvoice(tenantId, caseId);
+
+  const detail = await getCaseDetail(tenantId, caseId);
+  if (!detail) { res.status(404).json({ error: "Case not found" }); return; }
+  res.json(detail);
+});
+
+// ── DELETE /cases/:id/payments/:paymentId ─────────────────────────────────────
+// Removes an entry recorded by mistake, together with any refunds attached to it.
+router.delete("/cases/:id/payments/:paymentId", async (req, res): Promise<void> => {
+  const tenantId = tenantOf(res);
+  const { id: caseId, paymentId } = req.params;
+  const payment = await PaymentModel.findOne({ id: paymentId, caseId, tenantId }).lean();
+  if (!payment) { res.status(404).json({ error: "Payment not found" }); return; }
+  const existing = payment as any;
+
+  // A refund row can be deleted on its own; deleting the original payment also
+  // removes refunds that pointed at it so no orphaned negative rows remain.
+  let removedRefunds = 0;
+  if (!existing.isRefund) {
+    const refunds = await PaymentModel.deleteMany({ tenantId, caseId, refundForId: paymentId });
+    removedRefunds = refunds.deletedCount ?? 0;
+  }
+  await PaymentModel.deleteOne({ id: paymentId, tenantId });
+
+  const label = existing.isRefund ? "Refund" : "Payment";
+  await createAuditNote(tenantId, caseId,
+    `${label} of $${Number(existing.amount).toFixed(2)}${existing.receiptNumber ? ` (${existing.receiptNumber})` : ""} deleted${removedRefunds ? ` with ${removedRefunds} linked refund${removedRefunds === 1 ? "" : "s"}` : ""}.`);
+  await reconcileCaseInvoice(tenantId, caseId);
+
+  const detail = await getCaseDetail(tenantId, caseId);
+  if (!detail) { res.status(404).json({ error: "Case not found" }); return; }
+  res.json(detail);
+});
+
 // ── PATCH /cases/:id/payments/:paymentId/void ─────────────────────────────────
 router.patch("/cases/:id/payments/:paymentId/void", async (req, res): Promise<void> => {
   const tenantId = tenantOf(res);

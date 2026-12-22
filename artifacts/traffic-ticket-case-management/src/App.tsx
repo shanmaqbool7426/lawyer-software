@@ -1148,6 +1148,125 @@ function TicketRowsEditor({ rows, onChange }: { rows: TicketDraft[]; onChange: (
   );
 }
 
+type PaymentEditData = {
+  amount: number;
+  date: string;
+  method: string;
+  allocationType: string;
+  receivedBy: string;
+  reference?: string;
+  note?: string;
+};
+
+// Payments are corrected in place: wrong amount, date, method or who took the
+// money. The receipt number stays, and a recorded mistake can be removed.
+function PaymentsEditor({ payments, onSave, onDelete, testIdPrefix = '', showEmpty = true }: {
+  payments: Payment[];
+  onSave: (paymentId: string, data: PaymentEditData) => Promise<void>;
+  onDelete: (paymentId: string) => Promise<void>;
+  testIdPrefix?: string;
+  showEmpty?: boolean;
+}) {
+  const [editingId, setEditingId] = useState('');
+  const [form, setForm] = useState({ amount: '', date: '', method: 'E-transfer', allocationType: 'Installment', receivedBy: '', reference: '', note: '' });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const start = (p: Payment) => {
+    setError('');
+    setEditingId(p.id);
+    setForm({
+      amount: String(p.amount ?? ''),
+      date: String(p.date ?? '').slice(0, 10),
+      method: p.method || 'E-transfer',
+      allocationType: p.allocationType || (p.isRefund ? 'Refund' : 'Installment'),
+      receivedBy: p.receivedBy || '',
+      reference: p.reference || '',
+      note: p.note || '',
+    });
+  };
+  const save = async (p: Payment) => {
+    if (!editingId || !form.amount || !form.date) return;
+    setBusy(true);
+    setError('');
+    try {
+      await onSave(editingId, {
+        amount: Number(form.amount),
+        date: form.date,
+        method: form.method,
+        allocationType: p.isRefund ? 'Refund' : form.allocationType,
+        receivedBy: form.receivedBy.trim(),
+        reference: form.reference.trim() || undefined,
+        note: form.note.trim() || undefined,
+      });
+      setEditingId('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Payment could not be updated.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async (p: Payment) => {
+    const kind = p.isRefund ? 'refund' : 'payment';
+    if (!window.confirm(`Delete the ${money(Number(p.amount))} ${kind}? This cannot be undone.`)) return;
+    setBusy(true);
+    setError('');
+    try {
+      await onDelete(p.id);
+      if (editingId === p.id) setEditingId('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Payment could not be deleted.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div data-testid={`${testIdPrefix}list-case-payments`}>
+      {payments.length ? payments.map((p) => {
+        const editing = editingId === p.id;
+        return (
+          <div key={p.id} data-testid={`${testIdPrefix}row-payment-${p.receiptNumber || p.id}`} style={{ borderTop: '1px solid hsl(var(--border))', padding: '7px 0', opacity: p.isVoided ? 0.6 : 1 }}>
+            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, fontSize: 12, flexWrap: 'wrap' }}>
+              <span style={{ minWidth: 0, flex: 1 }}>
+                <strong>{p.receiptNumber || (p.isRefund ? 'Refund' : 'Payment')}</strong>
+                <span className="muted"> · {p.method || 'Other'} · {dateLabel(p.date ? new Date(p.date).toISOString().slice(0, 10) : null)}{p.receivedBy ? ` · ${p.receivedBy}` : ''}{p.allocationType ? ` · ${p.allocationType}` : ''}</span>
+                {p.isRefund ? <span className="pill pill-refund" style={{ marginLeft: 6 }}>REFUND</span> : null}
+                {p.isVoided ? <span className="pill pill-void" style={{ marginLeft: 6 }}>VOID</span> : null}
+                {p.note ? <span className="muted"> · {p.note}</span> : null}
+              </span>
+              <span style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>{p.isRefund ? `−${money(Number(p.amount))}` : money(Number(p.amount))}</span>
+              <span style={{ display: 'inline-flex', gap: 6 }}>
+                <button type="button" className="button button-ghost" style={{ minHeight: 24, padding: '0 8px', fontSize: 11 }} data-testid={`${testIdPrefix}button-edit-payment-${p.id}`} onClick={() => (editing ? setEditingId('') : start(p))}><PenLine size={12} /> {editing ? 'Close' : 'Edit'}</button>
+                <button type="button" className="button button-danger" style={{ minHeight: 24, padding: '0 8px' }} data-testid={`${testIdPrefix}button-delete-payment-${p.id}`} title="Delete this payment" disabled={busy} onClick={() => remove(p)}><Trash2 size={12} /></button>
+              </span>
+            </div>
+            {editing && (
+              <div className="mini-form" style={{ marginTop: 8 }}>
+                <div className="form-grid">
+                  <div className="form-field"><label className="form-label">Amount (CAD)</label><input className="field" type="number" min="0.01" step="0.01" data-testid={`${testIdPrefix}input-edit-payment-amount-${p.id}`} value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></div>
+                  <div className="form-field"><label className="form-label">Date</label><input className="field" type="date" data-testid={`${testIdPrefix}input-edit-payment-date-${p.id}`} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></div>
+                  <div className="form-field"><label className="form-label">Method</label><select className="select" data-testid={`${testIdPrefix}select-edit-payment-method-${p.id}`} value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })}><option>E-transfer</option><option>Cash</option><option>Card</option><option>Cheque</option><option>Money order</option><option>Wire</option><option>Other</option></select></div>
+                  {!p.isRefund && <div className="form-field"><label className="form-label">Allocation</label><select className="select" data-testid={`${testIdPrefix}select-edit-payment-allocation-${p.id}`} value={form.allocationType} onChange={(e) => setForm({ ...form, allocationType: e.target.value })}><option>Installment</option><option>Retainer</option><option>Final Payment</option><option>Disbursement</option><option>General</option></select></div>}
+                </div>
+                {!p.isRefund && <div className="form-grid" style={{ marginTop: 10 }}>
+                  <div className="form-field"><label className="form-label">Received by <span className="muted">(required)</span></label><input className="field" data-testid={`${testIdPrefix}input-edit-payment-received-by-${p.id}`} value={form.receivedBy} onChange={(e) => setForm({ ...form, receivedBy: e.target.value })} /></div>
+                  <div className="form-field"><label className="form-label">Reference</label><input className="field" data-testid={`${testIdPrefix}input-edit-payment-reference-${p.id}`} value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} placeholder="Cheque / transaction no." /></div>
+                </div>}
+                <input className="field" style={{ marginTop: 10 }} data-testid={`${testIdPrefix}input-edit-payment-note-${p.id}`} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder="Note" />
+                <div style={{ display: 'flex', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
+                  <button type="button" className="button button-primary" style={{ minHeight: 28, padding: '0 12px', fontSize: 11 }} data-testid={`${testIdPrefix}button-save-payment-${p.id}`} disabled={busy || !form.amount || !form.date || (!p.isRefund && !form.receivedBy.trim())} onClick={() => save(p)}>{busy ? <Loader2 className="animate-spin" size={13} /> : <Check size={13} />} Save payment</button>
+                  <button type="button" className="button button-ghost" style={{ minHeight: 28, padding: '0 12px', fontSize: 11 }} onClick={() => { setEditingId(''); setError(''); }}>Cancel</button>
+                </div>
+                {error && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }} data-testid={`${testIdPrefix}error-edit-payment-${p.id}`}>{error}</div>}
+              </div>
+            )}
+          </div>
+        );
+      }) : (showEmpty ? <div className="muted" style={{ fontSize: 12, padding: '6px 0' }}>No payment recorded on this file yet.</div> : null)}
+      {error && !editingId ? <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }}>{error}</div> : null}
+    </div>
+  );
+}
+
 function NewCase() {
   const [, setLocation] = useLocation();
   const clients = useListClients({ page: 1, limit: 100 }, { query: { queryKey: getListClientsQueryKey({ page: 1, limit: 100 }), staleTime: 15000 } });
@@ -1234,11 +1353,11 @@ function CaseDetailPage() {
   const [form, setForm] = useState<Record<string, string>>({});
   const [ticketRows, setTicketRows] = useState<TicketDraft[]>(() => [blankTicket()]);
   const item = detail.data;
-  const startEdit = () => { if (!item) return; setForm({ intakeDate: item.intakeDate?.slice(0, 10) || '', offenceDate: item.offenceDate?.slice(0, 10) || '', ticketNumber: item.ticketNumber || '', statuteCode: item.statuteCode || '', offenceDescription: item.offenceDescription || '', officeCode: item.officeCode || '', courtLocation: item.courtLocation || '', status: item.status || 'Open', totalFee: String(item.totalFee), nextFollowUpDate: item.nextFollowUpDate?.slice(0, 10) || '', responseDeadline: item.responseDeadline?.slice(0, 10) || '', citationIssuingAgency: item.citationIssuingAgency || '', officerName: item.officerName || '', officerBadgeNumber: item.officerBadgeNumber || '', offenceLocation: item.offenceLocation || '', speedAlleged: String(item.speedAlleged ?? ''), speedLimit: String(item.speedLimit ?? ''), speedUnit: item.speedUnit || 'km/h', licencePlate: item.licencePlate || '', licencePlateRegion: item.licencePlateRegion || '', vehicleMake: item.vehicleMake || '', vehicleModel: item.vehicleModel || '', vehicleYear: String(item.vehicleYear ?? ''), vehicleColour: item.vehicleColour || '', vehicleVIN: item.vehicleVIN || '', driversLicenceNumber: item.driversLicenceNumber || '', driversLicenceRegion: item.driversLicenceRegion || '', driversLicenceExpiry: item.driversLicenceExpiry?.slice(0, 10) || '', courtFileNumber: item.courtFileNumber || '', courtRoomNumber: item.courtRoomNumber || '', courtJurisdiction: item.courtJurisdiction || '', hearingType: item.hearingType || '', partType: item.partType || '', retainerAmount: String(item.retainerAmount ?? ''), retainerPaidDate: item.retainerPaidDate?.slice(0, 10) || '', setFine: String(item.setFine ?? ''), victimSurcharge: String(item.victimSurcharge ?? ''), disbursements: String(item.disbursements ?? ''), outcome: item.outcome || '', reducedCharge: item.reducedCharge || '', courtFineAmount: String(item.courtFineAmount ?? ''), demeritPoints: String(item.demeritPoints ?? ''), licenceSuspended: item.licenceSuspended == null ? '' : String(item.licenceSuspended), closedDate: item.closedDate?.slice(0, 10) || '', priority: item.priority || 'Normal', assignedTo: item.assignedTo || '', tags: (item.tags || []).join(', '), disclosureRequestedDate: item.disclosureRequestedDate?.slice(0, 10) || '', disclosureReceivedDate: item.disclosureReceivedDate?.slice(0, 10) || '' }); setTicketRows(ticketDraftsFrom(item)); setEditing(true); };
+  const startEdit = () => { if (!item) return; setForm({ intakeDate: item.intakeDate?.slice(0, 10) || '', offenceDate: item.offenceDate?.slice(0, 10) || '', ticketNumber: item.ticketNumber || '', statuteCode: item.statuteCode || '', offenceDescription: item.offenceDescription || '', officeCode: item.officeCode || '', courtLocation: item.courtLocation || '', status: item.status || 'Open', totalFee: String(item.totalFee), nextFollowUpDate: item.nextFollowUpDate?.slice(0, 10) || '', responseDeadline: item.responseDeadline?.slice(0, 10) || '', citationIssuingAgency: item.citationIssuingAgency || '', officerName: item.officerName || '', officerBadgeNumber: item.officerBadgeNumber || '', offenceLocation: item.offenceLocation || '', speedAlleged: String(item.speedAlleged ?? ''), speedLimit: String(item.speedLimit ?? ''), speedUnit: item.speedUnit || 'km/h', licencePlate: item.licencePlate || '', licencePlateRegion: item.licencePlateRegion || '', vehicleMake: item.vehicleMake || '', vehicleModel: item.vehicleModel || '', vehicleYear: String(item.vehicleYear ?? ''), vehicleColour: item.vehicleColour || '', vehicleVIN: item.vehicleVIN || '', driversLicenceNumber: item.driversLicenceNumber || '', driversLicenceRegion: item.driversLicenceRegion || '', driversLicenceExpiry: item.driversLicenceExpiry?.slice(0, 10) || '', courtFileNumber: item.courtFileNumber || '', courtRoomNumber: item.courtRoomNumber || '', courtJurisdiction: item.courtJurisdiction || '', hearingType: item.hearingType || '', partType: item.partType || '', retainerAmount: String(item.retainerAmount ?? ''), retainerPaidDate: item.retainerPaidDate?.slice(0, 10) || '', setFine: String(item.setFine ?? ''), victimSurcharge: String(item.victimSurcharge ?? ''), disbursements: String(item.disbursements ?? ''), outcome: item.outcome || '', reducedCharge: item.reducedCharge || '', courtFineAmount: String(item.courtFineAmount ?? ''), demeritPoints: String(item.demeritPoints ?? ''), licenceSuspended: item.licenceSuspended == null ? '' : String(item.licenceSuspended), suspensionDays: String(item.suspensionDays ?? ''), closedDate: item.closedDate?.slice(0, 10) || '', priority: item.priority || 'Normal', assignedTo: item.assignedTo || '', tags: (item.tags || []).join(', '), disclosureRequestedDate: item.disclosureRequestedDate?.slice(0, 10) || '', disclosureReceivedDate: item.disclosureReceivedDate?.slice(0, 10) || '' }); setTicketRows(ticketDraftsFrom(item)); setEditing(true); };
   const editNum = (v?: string) => (v === undefined || v === '' ? undefined : Number(v));
   const editTxt = (v?: string) => (v === undefined || v.trim() === '' ? null : v.trim());
   const editDay = (v?: string) => (v === undefined || v === '' ? null : v);
-  const saveEdit = () => { if (!item) return; const tickets = ticketPayload(ticketRows); const firstTicket = tickets[0]; update.mutate({ id, data: { intakeDate: form.intakeDate, offenceDate: form.offenceDate, tickets, ticketNumber: firstTicket?.ticketNumber ?? undefined, statuteCode: firstTicket?.statuteCode ?? undefined, offenceDescription: firstTicket?.offenceDescription ?? undefined, officeCode: form.officeCode || undefined, courtLocation: form.courtLocation || undefined, status: form.status, totalFee: Number(form.totalFee), nextFollowUpDate: form.nextFollowUpDate || null, responseDeadline: editDay(form.responseDeadline), citationIssuingAgency: editTxt(form.citationIssuingAgency), officerName: editTxt(form.officerName), officerBadgeNumber: editTxt(form.officerBadgeNumber), offenceLocation: editTxt(form.offenceLocation), speedAlleged: editNum(form.speedAlleged), speedLimit: editNum(form.speedLimit), speedUnit: editTxt(form.speedUnit), licencePlate: editTxt(form.licencePlate), licencePlateRegion: editTxt(form.licencePlateRegion), vehicleMake: editTxt(form.vehicleMake), vehicleModel: editTxt(form.vehicleModel), vehicleYear: editNum(form.vehicleYear), vehicleColour: editTxt(form.vehicleColour), vehicleVIN: editTxt(form.vehicleVIN), driversLicenceNumber: editTxt(form.driversLicenceNumber), driversLicenceRegion: editTxt(form.driversLicenceRegion), driversLicenceExpiry: editDay(form.driversLicenceExpiry), courtFileNumber: editTxt(form.courtFileNumber), courtRoomNumber: editTxt(form.courtRoomNumber), courtJurisdiction: editTxt(form.courtJurisdiction), hearingType: editTxt(form.hearingType), partType: editTxt(form.partType), retainerAmount: editNum(form.retainerAmount), retainerPaidDate: editDay(form.retainerPaidDate), setFine: editNum(form.setFine), victimSurcharge: editNum(form.victimSurcharge), disbursements: editNum(form.disbursements), outcome: editTxt(form.outcome), reducedCharge: editTxt(form.reducedCharge), courtFineAmount: editNum(form.courtFineAmount), demeritPoints: editNum(form.demeritPoints), licenceSuspended: form.licenceSuspended === '' ? null : form.licenceSuspended === 'true', closedDate: editDay(form.closedDate), priority: editTxt(form.priority), assignedTo: editTxt(form.assignedTo), tags: form.tags ? form.tags.split(',').map((t) => t.trim()).filter(Boolean) : null, disclosureRequestedDate: editDay(form.disclosureRequestedDate), disclosureReceivedDate: editDay(form.disclosureReceivedDate) } }, { onSuccess: (updated) => { queryClient.setQueryData(getGetCaseQueryKey(id), (old) => old ? { ...old, ...updated } : updated);
+  const saveEdit = () => { if (!item) return; const tickets = ticketPayload(ticketRows); const firstTicket = tickets[0]; update.mutate({ id, data: { intakeDate: form.intakeDate, offenceDate: form.offenceDate, tickets, ticketNumber: firstTicket?.ticketNumber ?? undefined, statuteCode: firstTicket?.statuteCode ?? undefined, offenceDescription: firstTicket?.offenceDescription ?? undefined, officeCode: form.officeCode || undefined, courtLocation: form.courtLocation || undefined, status: form.status, totalFee: Number(form.totalFee), nextFollowUpDate: form.nextFollowUpDate || null, responseDeadline: editDay(form.responseDeadline), citationIssuingAgency: editTxt(form.citationIssuingAgency), officerName: editTxt(form.officerName), officerBadgeNumber: editTxt(form.officerBadgeNumber), offenceLocation: editTxt(form.offenceLocation), speedAlleged: editNum(form.speedAlleged), speedLimit: editNum(form.speedLimit), speedUnit: editTxt(form.speedUnit), licencePlate: editTxt(form.licencePlate), licencePlateRegion: editTxt(form.licencePlateRegion), vehicleMake: editTxt(form.vehicleMake), vehicleModel: editTxt(form.vehicleModel), vehicleYear: editNum(form.vehicleYear), vehicleColour: editTxt(form.vehicleColour), vehicleVIN: editTxt(form.vehicleVIN), driversLicenceNumber: editTxt(form.driversLicenceNumber), driversLicenceRegion: editTxt(form.driversLicenceRegion), driversLicenceExpiry: editDay(form.driversLicenceExpiry), courtFileNumber: editTxt(form.courtFileNumber), courtRoomNumber: editTxt(form.courtRoomNumber), courtJurisdiction: editTxt(form.courtJurisdiction), hearingType: editTxt(form.hearingType), partType: editTxt(form.partType), retainerAmount: editNum(form.retainerAmount), retainerPaidDate: editDay(form.retainerPaidDate), setFine: editNum(form.setFine), victimSurcharge: editNum(form.victimSurcharge), disbursements: editNum(form.disbursements), outcome: editTxt(form.outcome), reducedCharge: editTxt(form.reducedCharge), courtFineAmount: editNum(form.courtFineAmount), demeritPoints: editNum(form.demeritPoints), licenceSuspended: form.licenceSuspended === '' ? null : form.licenceSuspended === 'true', suspensionDays: editNum(form.suspensionDays), closedDate: editDay(form.closedDate), priority: editTxt(form.priority), assignedTo: editTxt(form.assignedTo), tags: form.tags ? form.tags.split(',').map((t) => t.trim()).filter(Boolean) : null, disclosureRequestedDate: editDay(form.disclosureRequestedDate), disclosureReceivedDate: editDay(form.disclosureReceivedDate) } }, { onSuccess: (updated) => { queryClient.setQueryData(getGetCaseQueryKey(id), (old) => old ? { ...old, ...updated } : updated);
         // The PATCH response is the flat case only; the audit note it just wrote
         // (and any court mirror) live in the detail payload, so refetch it.
         queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(id) });
@@ -1281,6 +1400,36 @@ function CaseDetailPage() {
   const voidPayment = useVoidCasePayment();
   const refundPayment = useRefundCasePayment();
   const afterPaymentChange = (updated: CaseDetail) => { queryClient.setQueryData(getGetCaseQueryKey(id), updated); queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() }); queryClient.invalidateQueries({ queryKey: getGetReportsSummaryQueryKey() }); queryClient.invalidateQueries({ queryKey: getListCasesQueryKey() }); };
+  // Editing or deleting a payment re-reads the case detail so the money band,
+  // invoice status and reports all settle to the corrected ledger.
+  const updatePayment = async (paymentId: string, data: PaymentEditData) => {
+    const res = await fetch(`${basePath}/api/cases/${id}/payments/${paymentId}`, {
+      method: 'PATCH',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify(data),
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error((payload as { error?: string }).error || 'Payment could not be updated.');
+    afterPaymentChange(payload as CaseDetail);
+    queryClient.invalidateQueries({ queryKey: getGetReportsSummaryQueryKey() });
+    queryClient.invalidateQueries({ queryKey: getGetReportCollectionsQueryKey() });
+    queryClient.invalidateQueries({ queryKey: getListInvoicesQueryKey() });
+  };
+  const deletePayment = async (paymentId: string) => {
+    const res = await fetch(`${basePath}/api/cases/${id}/payments/${paymentId}`, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+      headers: { accept: 'application/json' },
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error((payload as { error?: string }).error || 'Payment could not be deleted.');
+    afterPaymentChange(payload as CaseDetail);
+    setLastPayment(null);
+    queryClient.invalidateQueries({ queryKey: getGetReportsSummaryQueryKey() });
+    queryClient.invalidateQueries({ queryKey: getGetReportCollectionsQueryKey() });
+    queryClient.invalidateQueries({ queryKey: getListInvoicesQueryKey() });
+  };
   const editNote = (noteId: string, text: string) => { const next = window.prompt('Edit note', text); if (next === null || !next.trim() || next.trim() === text) return; noteUpdate.mutate({ id, noteId, data: { text: next.trim() } }, { onSuccess: () => queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(id) }) }); };
   const deleteNote = (noteId: string) => { if (!window.confirm('Delete this note? This cannot be undone.')) return; noteDelete.mutate({ id, noteId }, { onSuccess: () => queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(id) }) }); };
   const voidPay = (paymentId: string, amount: number) => { const reason = window.prompt(`Void the ${money(amount)} payment? Reason:`, ''); if (reason === null) return; voidPayment.mutate({ id, paymentId, data: { reason: reason.trim() || 'Voided' } }, { onSuccess: afterPaymentChange }); };
@@ -2050,7 +2199,7 @@ function CaseDetailPage() {
         </div>
       )}
     </section>
-    {editing ? <section className="card detail-card" style={{ marginBottom: 18 }}><div className="section-head"><div><div className="section-title">Edit case record</div><div className="section-kicker">Changes save back to the case register.</div></div><button className="button button-accent" data-testid="button-save-case" disabled={update.isPending} onClick={saveEdit}>{update.isPending ? <Loader2 className="animate-spin" size={15} /> : <Check size={15} />} Save changes</button></div><div className="form-grid">{[['intakeDate','Intake date','date'],['offenceDate','Offence date','date'],['officeCode','Office code','text'],['courtLocation','Court location','text'],['courtFileNumber','Court file no.','text'],['courtRoomNumber','Court room','text'],['totalFee','Total fee (CAD)','number'],['nextFollowUpDate','Next follow-up','date']].map(([key, label, type]) => <div className="form-field" key={key}><label className="form-label">{label}</label><input className="field" type={type} data-testid={`input-edit-${key}`} value={form[key] || ''} onChange={(e) => setField(key, e.target.value)} /></div>)}<div className="form-field"><label className="form-label">Status</label><select className="select" data-testid="select-edit-status" value={form.status || ''} onChange={(e) => setField('status', e.target.value)}>{statuses.map((entry) => <option key={entry}>{entry}</option>)}</select></div><div className="form-field full"><label className="form-label">Tickets</label><TicketRowsEditor rows={ticketRows} onChange={setTicketRows} /></div><details className="intake-extra"><summary>Edit ticket, vehicle, driver, court, fees &amp; outcome details</summary><div className="form-grid" style={{ marginTop: 14 }}>{[['responseDeadline','Response deadline','date'],['citationIssuingAgency','Issuing agency','text'],['officerName','Officer name','text'],['officerBadgeNumber','Badge number','text'],['offenceLocation','Offence location','text'],['speedAlleged','Speed alleged','number'],['speedLimit','Speed limit','number'],['licencePlate','Licence plate','text'],['licencePlateRegion','Plate region','text'],['vehicleMake','Make','text'],['vehicleModel','Model','text'],['vehicleYear','Vehicle year','number'],['vehicleColour','Colour','text'],['vehicleVIN','VIN','text'],['driversLicenceNumber','Licence number','text'],['driversLicenceRegion','Licence region','text'],['driversLicenceExpiry','Licence expiry','date'],['courtJurisdiction','Jurisdiction','text'],['hearingType','Hearing type','text'],['partType','Part type','text'],['retainerAmount','Retainer amount','number'],['retainerPaidDate','Retainer paid date','date'],['setFine','Set fine','number'],['victimSurcharge','Victim surcharge','number'],['disbursements','Disbursements','number'],['outcome','Outcome','text'],['reducedCharge','Reduced charge','text'],['courtFineAmount','Court fine (CAD)','number'],['demeritPoints','Demerit points','number'],['closedDate','Closed date','date'],['assignedTo','Assigned to','text']].map(([key, label, type]) => <div className="form-field" key={key}><label className="form-label">{label}</label><input className="field" type={type} data-testid={`input-edit-${key}`} value={form[key] || ''} onChange={(e) => setField(key, e.target.value)} /></div>)}<div className="form-field"><label className="form-label">Speed unit</label><select className="select" value={form.speedUnit || 'km/h'} onChange={(e) => setField('speedUnit', e.target.value)}><option>km/h</option><option>mph</option></select></div><div className="form-field"><label className="form-label">Licence suspended</label><select className="select" value={form.licenceSuspended || ''} onChange={(e) => setField('licenceSuspended', e.target.value)}><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select></div><div className="form-field"><label className="form-label">Priority</label><select className="select" value={form.priority || 'Normal'} onChange={(e) => setField('priority', e.target.value)}>{['Low', 'Normal', 'High', 'Urgent'].map((p) => <option key={p}>{p}</option>)}</select></div><div className="form-field full"><label className="form-label">Tags <span className="muted">(comma separated)</span></label><input className="field" value={form.tags || ''} onChange={(e) => setField('tags', e.target.value)} /></div><div className="form-field"><label className="form-label">Disclosure requested</label><input className="field" type="date" value={form.disclosureRequestedDate || ''} onChange={(e) => setField('disclosureRequestedDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Disclosure received</label><input className="field" type="date" value={form.disclosureReceivedDate || ''} onChange={(e) => setField('disclosureReceivedDate', e.target.value)} /></div></div></details></div>{update.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 13 }}>Could not save changes.</div>}</section> : null}
+    {editing ? <section className="card detail-card" style={{ marginBottom: 18 }}><div className="section-head"><div><div className="section-title">Edit case record</div><div className="section-kicker">Changes save back to the case register.</div></div><button className="button button-accent" data-testid="button-save-case" disabled={update.isPending} onClick={saveEdit}>{update.isPending ? <Loader2 className="animate-spin" size={15} /> : <Check size={15} />} Save changes</button></div><div className="form-grid">{[['intakeDate','Intake date','date'],['offenceDate','Offence date','date'],['officeCode','Office code','text'],['courtLocation','Court location','text'],['courtFileNumber','Court file no.','text'],['courtRoomNumber','Court room','text'],['totalFee','Total fee (CAD)','number'],['nextFollowUpDate','Next follow-up','date']].map(([key, label, type]) => <div className="form-field" key={key}><label className="form-label">{label}</label><input className="field" type={type} data-testid={`input-edit-${key}`} value={form[key] || ''} onChange={(e) => setField(key, e.target.value)} /></div>)}<div className="form-field"><label className="form-label">Status</label><select className="select" data-testid="select-edit-status" value={form.status || ''} onChange={(e) => setField('status', e.target.value)}>{statuses.map((entry) => <option key={entry}>{entry}</option>)}</select></div><div className="form-field full"><label className="form-label">Tickets</label><TicketRowsEditor rows={ticketRows} onChange={setTicketRows} /></div><details className="intake-extra"><summary>Edit ticket, vehicle, driver, court, fees &amp; outcome details</summary><div className="form-grid" style={{ marginTop: 14 }}>{[['responseDeadline','Response deadline','date'],['citationIssuingAgency','Issuing agency','text'],['officerName','Officer name','text'],['officerBadgeNumber','Badge number','text'],['offenceLocation','Offence location','text'],['speedAlleged','Speed alleged','number'],['speedLimit','Speed limit','number'],['licencePlate','Licence plate','text'],['licencePlateRegion','Plate region','text'],['vehicleMake','Make','text'],['vehicleModel','Model','text'],['vehicleYear','Vehicle year','number'],['vehicleColour','Colour','text'],['vehicleVIN','VIN','text'],['driversLicenceNumber','Licence number','text'],['driversLicenceRegion','Licence region','text'],['driversLicenceExpiry','Licence expiry','date'],['courtJurisdiction','Jurisdiction','text'],['hearingType','Hearing type','text'],['partType','Part type','text'],['retainerAmount','Retainer amount','number'],['retainerPaidDate','Retainer paid date','date'],['setFine','Set fine','number'],['victimSurcharge','Victim surcharge','number'],['disbursements','Disbursements','number'],['outcome','Outcome','text'],['reducedCharge','Reduced charge','text'],['courtFineAmount','Court fine (CAD)','number'],['demeritPoints','Demerit points','number'],['suspensionDays','Suspension days','number'],['closedDate','Closed date','date'],['assignedTo','Assigned to','text']].map(([key, label, type]) => <div className="form-field" key={key}><label className="form-label">{label}</label><input className="field" type={type} data-testid={`input-edit-${key}`} value={form[key] || ''} onChange={(e) => setField(key, e.target.value)} /></div>)}<div className="form-field"><label className="form-label">Speed unit</label><select className="select" value={form.speedUnit || 'km/h'} onChange={(e) => setField('speedUnit', e.target.value)}><option>km/h</option><option>mph</option></select></div><div className="form-field"><label className="form-label">Licence suspended</label><select className="select" value={form.licenceSuspended || ''} onChange={(e) => setField('licenceSuspended', e.target.value)}><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select></div><div className="form-field"><label className="form-label">Priority</label><select className="select" value={form.priority || 'Normal'} onChange={(e) => setField('priority', e.target.value)}>{['Low', 'Normal', 'High', 'Urgent'].map((p) => <option key={p}>{p}</option>)}</select></div><div className="form-field full"><label className="form-label">Tags <span className="muted">(comma separated)</span></label><input className="field" value={form.tags || ''} onChange={(e) => setField('tags', e.target.value)} /></div><div className="form-field"><label className="form-label">Disclosure requested</label><input className="field" type="date" value={form.disclosureRequestedDate || ''} onChange={(e) => setField('disclosureRequestedDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Disclosure received</label><input className="field" type="date" value={form.disclosureReceivedDate || ''} onChange={(e) => setField('disclosureReceivedDate', e.target.value)} /></div></div></details><div className="form-field full" style={{ gridColumn: '1 / -1', marginTop: 14 }}><label className="form-label">Payments on this case <span className="muted">(edit or delete a recorded payment)</span></label><PaymentsEditor payments={item.payments || []} onSave={updatePayment} onDelete={deletePayment} testIdPrefix="edit-" showEmpty={false} /></div></div>{update.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 13 }}>Could not save changes.</div>}</section> : null}
     {item.status === 'Confirmed' && confirmationDocs.length === 0 && <section className="card detail-card confirmation-prompt" data-testid="section-confirmation">
       <input ref={confirmationInput} type="file" accept="image/*,application/pdf" hidden data-testid="input-confirmation-upload" onChange={uploadConfirmation} />
       <div className="section-head">
@@ -2520,21 +2669,10 @@ function CaseDetailPage() {
           )}
           {/* The card used to claim "no payment recorded" on every visit because
               it only knew about a receipt taken in this session. Show the file's
-              actual receipts so the ledger on screen matches the one in reports. */}
-          {!showPaymentForm && !lastPayment && (item?.payments?.length ? (
-            <div data-testid="list-case-payments">
-              {item.payments.map((p) => (
-                <div key={p.id} data-testid={`row-payment-${p.receiptNumber || p.id}`} style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, fontSize: 12, borderTop: '1px solid hsl(var(--border))', padding: '7px 0', opacity: p.isVoided ? 0.55 : 1 }}>
-                  <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    <strong>{p.receiptNumber || 'Receipt'}</strong>
-                    <span className="muted"> · {p.method || 'Other'} · {dateLabel(p.date ? new Date(p.date).toISOString().slice(0, 10) : null)}{p.receivedBy ? ` · ${p.receivedBy}` : ''}</span>
-                    {p.isVoided ? <span className="muted"> · voided</span> : null}
-                  </span>
-                  <span style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>{money(p.amount)}</span>
-                </div>
-              ))}
-            </div>
-          ) : <div className="muted" style={{ fontSize: 12, padding: '6px 0' }}>No payment recorded on this file yet.</div>)}
+              actual receipts so the ledger on screen matches the one in reports;
+              each row can be corrected or removed without re-entering the case. */}
+          {!showPaymentForm && <PaymentsEditor payments={item?.payments || []} onSave={updatePayment} onDelete={deletePayment} />}
+          {showPaymentForm && <div style={{ marginTop: 10 }}><PaymentsEditor payments={item?.payments || []} onSave={updatePayment} onDelete={deletePayment} /></div>}
           {showPaymentForm && <div className="mini-form">
             <div className="form-field"><label className="form-label">Amount (CAD)</label><input className="field" type="number" min="0.01" data-testid="input-payment-amount" value={paymentForm.amount} onChange={(e) => setPaymentForm({ ...paymentForm, amount: e.target.value })} placeholder="250" /></div>
             <div className="form-grid" style={{ marginTop: 12 }}>
