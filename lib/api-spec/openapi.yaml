@@ -1242,6 +1242,7 @@ components:
         offenceDate: { type: string, format: date }
         responseDeadline: { type: ["string", "null"], format: date }
         filedDate: { type: ["string", "null"], format: date }
+        retainerSignedDate: { type: ["string", "null"], format: date, description: Date the client signed the retainer; only these files count as clients and revenue. }
         nextAppearanceDate: { type: ["string", "null"], description: Next upcoming court date, filled on the case list. }
         nextAppearanceTime: { type: ["string", "null" ] }
         citationIssuingAgency: { type: ["string", "null"] }
@@ -1314,6 +1315,7 @@ components:
         courtLocation: { type: string }
         responseDeadline: { type: string, format: date }
         filedDate: { type: string, format: date }
+        retainerSignedDate: { type: string, format: date }
         citationIssuingAgency: { type: string }
         officerName: { type: string }
         officerBadgeNumber: { type: string }
@@ -1374,6 +1376,7 @@ components:
         courtLocation: { type: ["string", "null"] }
         responseDeadline: { type: ["string", "null"], format: date }
         filedDate: { type: ["string", "null"], format: date }
+        retainerSignedDate: { type: ["string", "null"], format: date }
         citationIssuingAgency: { type: ["string", "null"] }
         officerName: { type: ["string", "null"] }
         officerBadgeNumber: { type: ["string", "null"] }

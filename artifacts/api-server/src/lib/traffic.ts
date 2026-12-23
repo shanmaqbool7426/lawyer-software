@@ -71,6 +71,7 @@ type CaseRow = {
   offenceDate: string;
   responseDeadline?: string | null;
   filedDate?: string | null;
+  retainerSignedDate?: string | null;
   tickets?: Array<Partial<CaseTicket> | null> | null;
   ticketNumber?: string | null;
   citationIssuingAgency?: string | null;
@@ -185,13 +186,17 @@ const round2 = (value: number) => Math.round(value * 100) / 100;
  * total, and the fee is fee + disbursements. Money beyond the fee is a client
  * credit, not a rounding error to be swallowed.
  *
- * A file is only retained once some money has actually landed: at $0 received
- * the client has not signed, so nothing is receivable yet. The moment a real
- * payment arrives the full fee becomes owed and the balance is the fee less
- * what came in. This keeps unretained leads out of receivables and revenue.
+ * A file is only retained once the client has signed the retainer: a payment on
+ * its own does not make someone a client. Once the signed date is recorded the
+ * full fee becomes owed, the balance is the fee less what came in, and the
+ * file counts as a client in receivables and revenue.
  */
 export function caseTotals(
-  row: { totalFee?: number | string | null; disbursements?: number | string | null },
+  row: {
+    totalFee?: number | string | null;
+    disbursements?: number | string | null;
+    retainerSignedDate?: string | null;
+  },
   payments: PaymentRow[] = [],
 ) {
   const live = payments.filter((payment) => !payment.isVoided);
@@ -202,7 +207,7 @@ export function caseTotals(
     .filter((payment) => payment.isRefund)
     .reduce((sum, payment) => sum + asNumber(payment.amount), 0);
   const amountReceived = round2(grossReceived - refunded);
-  const retained = amountReceived > 0;
+  const retained = Boolean(row.retainerSignedDate);
   const totalOwed = round2(asNumber(row.totalFee) + asNumber(row.disbursements ?? 0));
   return {
     totalOwed,
@@ -270,8 +275,8 @@ export function toCase(row: CaseRow, payments: PaymentRow[] = []) {
   const disbursements = asNumber(row.disbursements ?? 0);
   const tickets = caseTickets(row);
   const firstTicket = tickets[0];
-  // Nothing received yet reads "Not Retained" until the desk picks a workflow
-  // status on the case itself; once money lands the stored status always wins.
+  // Without a signed retainer the file reads "Not Retained" until the desk
+  // records the signed date; once signed, the stored workflow status wins.
   const status = money.retained || row.statusPinned ? row.status : "Not Retained";
   return {
     id:           row.id,
@@ -319,6 +324,7 @@ export function toCase(row: CaseRow, payments: PaymentRow[] = []) {
     offenceDate:              row.offenceDate,
     responseDeadline:         row.responseDeadline         ?? null,
     filedDate:                row.filedDate                ?? null,
+    retainerSignedDate:       row.retainerSignedDate       ?? null,
     disclosureRequestedDate:  row.disclosureRequestedDate  ?? null,
     disclosureReceivedDate:   row.disclosureReceivedDate   ?? null,
     closedDate:               row.closedDate               ?? null,
@@ -394,7 +400,7 @@ export async function getCaseRows(filters: CaseListFilters) {
     : null;
 
   const caseQ: Record<string, unknown> = { tenantId, isDeleted: false };
-  // "Not Retained" is a ledger status (nothing received yet), not a stored
+  // "Not Retained" is a ledger status (no signed retainer yet), not a stored
   // workflow status, so it is applied after the money is netted below.
   const wantsNotRetained = filters.status === "Not Retained";
   if (filters.status && !wantsNotRetained) caseQ.status = filters.status;
@@ -480,7 +486,7 @@ export async function getCaseRows(filters: CaseListFilters) {
   });
   let filtered = result;
   // "Not Retained" is not a stored status: filter on the effective status so a
-  // file reads it only while nothing is received and no status was pinned.
+  // file reads it only while no retainer is signed and no status was pinned.
   if (filters.status === "Not Retained") {
     filtered = filtered.filter((item) => item.status === "Not Retained");
   } else if (filters.status) {

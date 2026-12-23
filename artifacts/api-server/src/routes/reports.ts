@@ -134,14 +134,19 @@ async function buildAnalytics(tenantId: string, from: string, to: string) {
   // screen hides deleted matters, so counting their payments here would make the
   // period total disagree with the lifetime total — the same book, two answers.
   const liveCaseIds = new Set(cases.map((row) => row.id));
+  // A file joins the report book only once its retainer is signed. A payment
+  // alone does not make someone a client, so receipts on unsigned files stay
+  // out of revenue until the signed date is recorded.
+  const retainedCases = cases.filter((c) => Boolean(c.retainerSignedDate));
+  const retainedIds = new Set(retainedCases.map((row) => row.id));
   const receipts = (payments as unknown as PaymentLite[]).filter(
-    (p) => !p.isVoided && liveCaseIds.has(p.caseId) && Number(p.amount ?? 0) > 0,
+    (p) =>
+      !p.isVoided &&
+      liveCaseIds.has(p.caseId) &&
+      retainedIds.has(p.caseId) &&
+      Number(p.amount ?? 0) > 0,
   );
   const receiptValue = (p: PaymentLite) => (p.isRefund ? -Number(p.amount ?? 0) : Number(p.amount ?? 0));
-  // A file joins the report book only once money has actually been received.
-  // At $0 received the client has not signed, so its fee is not revenue or
-  // receivable yet; the first real payment makes the whole matter count.
-  const retainedCases = cases.filter((c) => Number(c.amountReceived ?? 0) > 0);
 
   // ── caseload ───────────────────────────────────────────────────────────────
   const closedCases = retainedCases.filter((c) => isClosedStatus(c.status));
@@ -334,8 +339,15 @@ async function buildCollections(tenantId: string, from: string, to: string) {
   // A receipt on a deleted file is not the firm's money any more; every other
   // screen hides those files, so the day book must too.
   const liveCaseIds = new Set(cases.map((row) => row.id));
+  // Only files with a signed retainer are clients: receipts on unsigned files
+  // are not firm revenue, so the day book and earnings leave them out.
+  const retainedIds = new Set(
+    cases.filter((row) => Boolean(row.retainerSignedDate)).map((row) => row.id),
+  );
   const scoped = (payments as unknown as MoneyRow[]).filter((row) => liveCaseIds.has(row.caseId));
-  const live = scoped.filter((row) => !row.isVoided && Number(row.amount ?? 0) > 0);
+  const live = scoped.filter(
+    (row) => retainedIds.has(row.caseId) && !row.isVoided && Number(row.amount ?? 0) > 0,
+  );
   const inPeriod = live.filter((row) => inRange(dayOf(row.date), from, to));
   const receipts = inPeriod.filter((row) => !row.isRefund);
   const refunds = inPeriod.filter((row) => row.isRefund);

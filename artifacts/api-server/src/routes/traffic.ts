@@ -255,9 +255,17 @@ function plainClient(client: {
 router.get("/dashboard", async (req, res): Promise<void> => {
   const tenantId = tenantOf(res);
   const allCases = await getCaseRows({ tenantId });
-  const active = allCases.filter((item) => !CLOSED_STATUSES.includes(item.status as (typeof CLOSED_STATUSES)[number]));
-  const closed = allCases.filter((item) => CLOSED_STATUSES.includes(item.status as (typeof CLOSED_STATUSES)[number]));
-  const due = active.filter((item) => item.nextFollowUpDate && item.nextFollowUpDate <= today());
+  // Only files with a signed retainer are clients; unsigned leads are not
+  // counted as active or closed matters.
+  const clientCases = allCases.filter((item) => Boolean(item.retainerSignedDate));
+  const active = clientCases.filter((item) => !CLOSED_STATUSES.includes(item.status as (typeof CLOSED_STATUSES)[number]));
+  const closed = clientCases.filter((item) => CLOSED_STATUSES.includes(item.status as (typeof CLOSED_STATUSES)[number]));
+  const due = allCases.filter(
+    (item) =>
+      !CLOSED_STATUSES.includes(item.status as (typeof CLOSED_STATUSES)[number]) &&
+      item.nextFollowUpDate &&
+      item.nextFollowUpDate <= today(),
+  );
   const statusCounts = Object.fromEntries(
     CASE_STATUSES.map((status) => [status, allCases.filter((item) => item.status === status).length]),
   );
@@ -300,17 +308,20 @@ router.get("/dashboard", async (req, res): Promise<void> => {
   const response = {
     activeCases: active.length,
     closedCases: closed.length,
-    // Money follows the cash, not the status: a file counts as collected once
-    // the payment is recorded and as receivable while it is not, even if the
-    // status has already moved to Resolved/Closed (statuses are updated later).
-    // Files with $0 received are not retained yet: they carry no fee value until
-    // a real payment arrives, so they stay out of billed totals and receivables.
+    // Only files with a signed retainer are our clients: their fee, receipts
+    // and outstanding balance count; unsigned leads stay out of every total.
     totalFees: allCases.reduce(
-      (sum, item) => sum + (Number(item.amountReceived) > 0 ? Number(item.totalFee) : 0),
+      (sum, item) => sum + (item.retainerSignedDate ? Number(item.totalFee) : 0),
       0,
     ),
-    totalCollected: allCases.reduce((sum, item) => sum + Number(item.amountReceived), 0),
-    outstandingBalance: allCases.reduce((sum, item) => sum + Number(item.balanceOwing), 0),
+    totalCollected: allCases.reduce(
+      (sum, item) => sum + (item.retainerSignedDate ? Number(item.amountReceived) : 0),
+      0,
+    ),
+    outstandingBalance: allCases.reduce(
+      (sum, item) => sum + (item.retainerSignedDate ? Number(item.balanceOwing) : 0),
+      0,
+    ),
     dueFollowUps: due.length,
     attentionCases: due.sort((a, b) => (a.nextFollowUpDate ?? "").localeCompare(b.nextFollowUpDate ?? "")),
     recentPayments: recentPayments.map((p) => ({
@@ -539,6 +550,7 @@ router.post("/cases", async (req, res): Promise<void> => {
     offenceDate: data.offenceDate.toISOString().slice(0, 10),
     responseDeadline: toDayString(d.responseDeadline),
     filedDate: toDayString(d.filedDate) ?? (data.status === "Filed" ? today() : null),
+    retainerSignedDate: toDayString(d.retainerSignedDate),
     // Citation
     tickets,
     ticketNumber:          firstTicket?.ticketNumber       ?? d.ticketNumber       ?? null,
@@ -664,6 +676,7 @@ router.patch("/cases/:id", async (req, res): Promise<void> => {
         offenceDate: data.offenceDate ? new Date(data.offenceDate).toISOString().slice(0, 10) : ex.offenceDate,
         responseDeadline: keepDate(data.responseDeadline, ex.responseDeadline),
         filedDate: nextFiledDate,
+        retainerSignedDate: keepDate(data.retainerSignedDate, ex.retainerSignedDate ?? null),
         // Citation
         ...(tickets ? { tickets } : {}),
         ticketNumber: tickets
@@ -747,7 +760,7 @@ router.patch("/cases/:id", async (req, res): Promise<void> => {
       // Same stored status, but the file was reading "Not Retained" until now.
       const priorPayments = await PaymentModel.find({ tenantId, caseId: existing.id }).lean();
       const priorMoney = caseTotals(existing as any, priorPayments as any);
-      if (priorMoney.amountReceived <= 0) {
+      if (!priorMoney.retained) {
         await createAuditNote(tenantId, existing.id, `Status changed from Not Retained to ${data.status}`);
       }
     }
@@ -2771,9 +2784,12 @@ publicRouter.get("/portal/:token", async (req, res): Promise<void> => {
   const summary = cases.reduce(
     (acc, caseItem) => {
       const totals = caseTotals(caseItem, payments.filter((payment) => payment.caseId === caseItem.id) as any);
-      // Only retained files (something received) are owed to the firm.
-      if (totals.amountReceived > 0) acc.totalOwed += totals.totalOwed;
-      acc.amountReceived += totals.amountReceived;
+      // Only files with a signed retainer are our clients: their fee and
+      // receipts count here; payments on unsigned leads are not revenue yet.
+      if (totals.retained) {
+        acc.totalOwed += totals.totalOwed;
+        acc.amountReceived += totals.amountReceived;
+      }
       acc.balanceOwing += totals.balanceOwing;
       acc.creditBalance += totals.creditBalance;
       return acc;
@@ -3084,6 +3100,25 @@ publicRouter.post("/sign/:token", async (req, res): Promise<void> => {
       },
     },
   );
+
+  // Signing the retainer makes the file a client: stamp the signing day in the
+  // firm's calendar unless a date is already recorded. A reopening application
+  // (Form 102.1) is a court filing, not a retainer.
+  const signingDoc = request.documentId
+    ? await DocumentModel.findOne({ id: request.documentId, tenantId: request.tenantId })
+        .select("meta")
+        .lean()
+    : null;
+  if ((signingDoc as any)?.meta?.kind !== "poa-reopening") {
+    await CaseModel.updateOne(
+      {
+        id: request.caseId,
+        tenantId: request.tenantId,
+        $or: [{ retainerSignedDate: null }, { retainerSignedDate: { $exists: false } }],
+      },
+      { $set: { retainerSignedDate: firmDay(signedAt) } },
+    );
+  }
 
   // File the signed copy before answering: a client should never be told the
   // retainer is signed while the office has no paper to show for it.

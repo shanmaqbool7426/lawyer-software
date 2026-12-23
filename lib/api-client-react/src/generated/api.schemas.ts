@@ -92,6 +92,8 @@ export interface Case {
   responseDeadline?: string | null;
   /** @nullable */
   filedDate?: string | null;
+  /** Date the client signed the retainer; only these files count as clients and revenue. */
+  retainerSignedDate?: string | null;
   /** Next upcoming court date, filled on the case list. */
   nextAppearanceDate?: string | null;
   /** @nullable */
@@ -200,6 +202,7 @@ export interface CaseInput {
   courtLocation?: string;
   responseDeadline?: string;
   filedDate?: string;
+  retainerSignedDate?: string;
   citationIssuingAgency?: string;
   officerName?: string;
   officerBadgeNumber?: string;
@@ -257,6 +260,8 @@ export interface CaseUpdate {
   courtLocation?: string;
   responseDeadline?: string | null;
   filedDate?: string | null;
+  /** Date the client signed the retainer; only these files count as clients and revenue. */
+  retainerSignedDate?: string | null;
   citationIssuingAgency?: string | null;
   officerName?: string | null;
   officerBadgeNumber?: string | null;

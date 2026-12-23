@@ -35,6 +35,9 @@ const caseSchema = new Schema(
     offenceDate:        { type: String, required: true },
     responseDeadline:   { type: String, default: null },   // deadline to respond / answer date
     filedDate:          { type: String, default: null },   // date the matter was filed with the court
+    // The day the client signed the retainer. Only a signed-retainer file is our
+    // client: its fee and payments count as revenue and receivables.
+    retainerSignedDate: { type: String, default: null },
 
     // ── Citation / Ticket ────────────────────────────────────────────────────
     // One matter can carry several tickets (a client handed three notices at
