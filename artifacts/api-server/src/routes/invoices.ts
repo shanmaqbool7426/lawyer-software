@@ -752,6 +752,18 @@ router.patch("/invoices/:id/status", async (req, res): Promise<void> => {
           isRefund: false,
         });
         paymentId = receipt.id;
+        // Settling an invoice with a real payment makes the file a retained
+        // client; stamp the signed date when none is recorded yet.
+        if (Number(existing.total) > 0) {
+          await CaseModel.updateOne(
+            {
+              id: existing.caseId,
+              tenantId,
+              $or: [{ retainerSignedDate: null }, { retainerSignedDate: { $exists: false } }],
+            },
+            { $set: { retainerSignedDate: paidOn } },
+          );
+        }
       }
     }
     $set.paidAt = body.data.date ? body.data.date.slice(0, 10) : todayStr();

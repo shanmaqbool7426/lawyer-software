@@ -12,6 +12,8 @@ import {
 } from "@workspace/db";
 
 export const CASE_STATUSES = [
+  // The client signed the retainer: the file is a retained client from here on.
+  "Signed",
   "Open",
   "Disclosure Requested",
   "Disclosure Accepted",

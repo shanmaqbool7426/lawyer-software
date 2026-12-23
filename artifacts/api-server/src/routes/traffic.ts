@@ -478,17 +478,15 @@ router.get("/cases", async (req, res): Promise<void> => {
   const { page: rawPage, limit: rawLimit, dateFrom, dateTo, includeNotRetained, ...caseFilters } = parsed.data;
   const page = Math.max(1, Math.floor(rawPage ?? 1));
   const limit = Math.min(100, Math.max(1, Math.floor(rawLimit ?? 20)));
-  // Files that have not been retained yet stay out of the default register; a
-  // search or any filter brings them back into view.
-  const showNotRetained =
-    includeNotRetained === true ||
-    Boolean(caseFilters.search || caseFilters.status || caseFilters.source || caseFilters.clientId || caseFilters.outstanding) ||
-    Boolean(dateFrom || dateTo);
+  // Every live file shows in the register by default, including unsigned
+  // ("Not Retained") ones, so the desk can see its clients and sign them up;
+  // the "Not Retained" filter still narrows the list to the unsigned files.
+  void includeNotRetained;
 
   const allCases = await getCaseRows({
     ...caseFilters,
     tenantId,
-    hideNotRetained: !showNotRetained,
+    hideNotRetained: false,
     dateFrom: dateFrom?.toISOString().slice(0, 10),
     dateTo: dateTo?.toISOString().slice(0, 10),
     sort: typeof req.query.sort === "string" ? req.query.sort : undefined,
@@ -550,7 +548,7 @@ router.post("/cases", async (req, res): Promise<void> => {
     offenceDate: data.offenceDate.toISOString().slice(0, 10),
     responseDeadline: toDayString(d.responseDeadline),
     filedDate: toDayString(d.filedDate) ?? (data.status === "Filed" ? today() : null),
-    retainerSignedDate: toDayString(d.retainerSignedDate),
+    retainerSignedDate: toDayString(d.retainerSignedDate) ?? (data.status === "Signed" ? today() : null),
     // Citation
     tickets,
     ticketNumber:          firstTicket?.ticketNumber       ?? d.ticketNumber       ?? null,
@@ -666,6 +664,11 @@ router.patch("/cases/:id", async (req, res): Promise<void> => {
   const nextFiledDate = data.filedDate !== undefined
     ? keepDate(data.filedDate, ex.filedDate)
     : ex.filedDate ?? (data.status === "Filed" ? today() : null);
+  // Choosing "Signed" in the status dropdown marks the retainer signed today
+  // unless a date is already stored or was entered in the same save.
+  const nextRetainerSignedDate =
+    keepDate(data.retainerSignedDate, ex.retainerSignedDate ?? null) ??
+    (data.status === "Signed" ? today() : null);
 
   const updated = await CaseModel.findOneAndUpdate(
     { id: params.data.id, tenantId },
@@ -676,7 +679,7 @@ router.patch("/cases/:id", async (req, res): Promise<void> => {
         offenceDate: data.offenceDate ? new Date(data.offenceDate).toISOString().slice(0, 10) : ex.offenceDate,
         responseDeadline: keepDate(data.responseDeadline, ex.responseDeadline),
         filedDate: nextFiledDate,
-        retainerSignedDate: keepDate(data.retainerSignedDate, ex.retainerSignedDate ?? null),
+        retainerSignedDate: nextRetainerSignedDate,
         // Citation
         ...(tickets ? { tickets } : {}),
         ticketNumber: tickets
@@ -838,6 +841,14 @@ router.post("/cases/:id/payments", async (req, res): Promise<void> => {
     isVoided:       false,
     isRefund:       false,
   });
+  // Any real payment means the client has retained us: stamp the signed date
+  // if the desk has not already recorded one (a paper retainer, e-sign, etc.).
+  if (Number(data.amount) > 0 && !(caseItem as any).retainerSignedDate) {
+    await CaseModel.updateOne(
+      { id: caseItem.id, tenantId },
+      { $set: { retainerSignedDate: paymentDate || today(), updatedAt: new Date() } },
+    );
+  }
   const obj = payment.toObject();
   // Taking money opens the paper: the client is owed an invoice for the file,
   // so it is issued (or settled) with the receipt, not as a separate errand.
@@ -1774,6 +1785,13 @@ router.post("/imports/commit", async (req, res): Promise<void> => {
         method: "Legacy import",
         note: payment.note,
       });
+    }
+    // Legacy rows that came in with money on them count as retained clients.
+    if (extractedPayments.length > 0) {
+      await CaseModel.updateOne(
+        { id: newCase.id, tenantId },
+        { $set: { retainerSignedDate: intakeDate } },
+      );
     }
     imported++;
   }
