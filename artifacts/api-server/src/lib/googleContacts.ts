@@ -167,3 +167,45 @@ export async function syncClientToGoogleContacts(tenantId: string, clientId: str
   }
 }
 
+/**
+ * Remove the Google Contact mirrored for a client who was just deleted on the
+ * desk. Runs after the client row is soft-deleted, so it reads the stored
+ * googleContactId directly. Missing contact (404/410) counts as done.
+ */
+export async function removeClientFromGoogleContacts(tenantId: string, clientId: string): Promise<boolean> {
+  try {
+    if (!googleConfigured()) return false;
+    const client: any = await ClientModel.findOne({ id: clientId, tenantId })
+      .select("googleContactId")
+      .lean();
+    const resourceName: string | null = client?.googleContactId ?? null;
+    if (!client || !resourceName) return false;
+    const conn: any = await getConnection(tenantId);
+    if (!conn || !scopeHasContacts(conn.scope)) return false;
+
+    const res = await peopleFetch(conn, `${resourceName}:deleteContact`, { method: "DELETE" });
+    if (!res.ok && res.status !== 404 && res.status !== 410) {
+      throw new Error(await readError(res));
+    }
+
+    await ClientModel.updateOne(
+      { id: clientId, tenantId },
+      {
+        $set: {
+          googleContactId: null,
+          googleContactSyncedAt: null,
+          googleContactError: null,
+        },
+      },
+    );
+    return true;
+  } catch (error: any) {
+    const message = String(error?.message ?? "Google Contacts delete failed").slice(0, 300);
+    await ClientModel.updateOne(
+      { id: clientId, tenantId },
+      { $set: { googleContactError: message } },
+    ).catch(() => undefined);
+    return false;
+  }
+}
+

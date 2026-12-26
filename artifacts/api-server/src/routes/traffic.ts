@@ -133,7 +133,7 @@ import { fillRetainerTemplate, normalizeRetainerFields, type RetainerTemplateMet
 import { fillPoaReopeningForm, normalizePoaReopeningFields, type PoaReopeningMeta } from "../lib/poaReopeningForm";
 import { invoiceForCasePayment, reconcileCaseInvoice } from "../lib/caseInvoice";
 import { logger } from "../lib/logger";
-import { syncClientToGoogleContacts } from "../lib/googleContacts";
+import { removeClientFromGoogleContacts, syncClientToGoogleContacts } from "../lib/googleContacts";
 
 const router: IRouter = Router();
 // Token-authenticated routes mounted without the Clerk/userId guard.
@@ -470,6 +470,7 @@ router.delete("/clients/:id", async (req, res): Promise<void> => {
     return;
   }
   await ClientModel.updateOne({ id: parsed.data.id, tenantId }, { $set: { isDeleted: true } });
+  await removeClientFromGoogleContacts(tenantId, parsed.data.id);
   res.sendStatus(204);
 });
 
