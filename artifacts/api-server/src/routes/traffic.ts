@@ -133,6 +133,7 @@ import { fillRetainerTemplate, normalizeRetainerFields, type RetainerTemplateMet
 import { fillPoaReopeningForm, normalizePoaReopeningFields, type PoaReopeningMeta } from "../lib/poaReopeningForm";
 import { invoiceForCasePayment, reconcileCaseInvoice } from "../lib/caseInvoice";
 import { logger } from "../lib/logger";
+import { syncClientToGoogleContacts } from "../lib/googleContacts";
 
 const router: IRouter = Router();
 // Token-authenticated routes mounted without the Clerk/userId guard.
@@ -391,6 +392,9 @@ router.post("/clients", async (req, res): Promise<void> => {
     leadSourceChannel: data.leadSourceChannel,
     leadSourceDetail: data.leadSourceDetail || null,
   });
+  // A new client is copied into the firm's Google Contacts straight away; a
+  // missing Google permission is noted on the client and never blocks the save.
+  await syncClientToGoogleContacts(tenantId, client.id);
   res.status(201).json(CreateClientResponse.parse(plainClient(client.toObject() as any)));
 });
 
@@ -444,6 +448,7 @@ router.patch("/clients/:id", async (req, res): Promise<void> => {
     res.status(404).json({ error: "Client not found" });
     return;
   }
+  await syncClientToGoogleContacts(tenantId, updated.id);
   res.json(UpdateClientResponse.parse(plainClient(updated)));
 });
 
@@ -607,6 +612,8 @@ router.post("/cases", async (req, res): Promise<void> => {
     disclosureReceivedDate:  toDayString(d.disclosureReceivedDate),
   });
   if (data.firstNote) await addNote(tenantId, newCase.id, data.firstNote);
+  // The contact now carries the file number of the matter just opened.
+  await syncClientToGoogleContacts(tenantId, newCase.clientId);
   const response = toCase({ ...newCase.toObject(), clientName: client.fullName, phone: client.phone, email: client.email, leadSourceChannel: client.leadSourceChannel, leadSourceDetail: client.leadSourceDetail } as any);
   res.status(201).json(CreateCaseResponse.parse(response));
 });
@@ -795,6 +802,8 @@ router.delete("/cases/:id", async (req, res): Promise<void> => {
   }
   // A deleted matter must not leave court rows behind on the schedule.
   await removeCourtMirrorsForCase(tenantId, updated.id);
+  // Refresh the Google Contact so a closed file number drops off its card.
+  await syncClientToGoogleContacts(tenantId, updated.clientId);
   res.sendStatus(204);
 });
 

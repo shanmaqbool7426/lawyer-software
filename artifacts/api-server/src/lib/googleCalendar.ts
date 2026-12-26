@@ -43,8 +43,24 @@ const SCOPES = [
   // Lets the schedule show the lawyer's own Google meetings. Read-only on
   // purpose: nothing Docketline does can alter the lawyer's real calendar.
   "https://www.googleapis.com/auth/calendar.readonly",
+  // Copy each new client (name, phone, email and file number) into the
+  // lawyer's Google Contacts so the phone book stays in step with the desk.
+  "https://www.googleapis.com/auth/contacts",
   "https://www.googleapis.com/auth/userinfo.email",
 ];
+
+/** Scopes that let us create and update the lawyer's Google Contacts. */
+const CONTACTS_WRITE_SCOPES = [
+  "https://www.googleapis.com/auth/contacts",
+];
+
+/** Did Google actually grant contacts access? Older connections lack it. */
+export function scopeHasContacts(scope?: string | null): boolean {
+  return String(scope ?? "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .some((granted) => CONTACTS_WRITE_SCOPES.includes(granted));
+}
 
 /**
  * Scopes that allow writing to our own calendar. The full `calendar` scope is
@@ -297,7 +313,7 @@ async function refreshAccessToken(conn: any): Promise<string> {
   return json.access_token;
 }
 
-async function accessTokenFor(conn: any, force = false): Promise<string> {
+export async function accessTokenFor(conn: any, force = false): Promise<string> {
   const expiresAt = conn.accessTokenExpiresAt ? new Date(conn.accessTokenExpiresAt).getTime() : 0;
   if (!force && conn.accessToken && expiresAt > Date.now()) return conn.accessToken;
   return refreshAccessToken(conn);
@@ -918,6 +934,9 @@ export async function googleStatus(tenantId: string) {
     lastError: conn?.lastError ?? null,
     syncedCount,
     errorCount,
+    // Whether this connection may write the lawyer's Google Contacts; older
+    // connections only have calendar scopes until they reconnect.
+    contactsConnected: !!conn && scopeHasContacts(conn.scope),
   };
 }
 

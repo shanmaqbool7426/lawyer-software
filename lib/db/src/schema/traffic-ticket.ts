@@ -13,6 +13,12 @@ const clientSchema = new Schema(
     leadSourceChannel: { type: String, required: true },
     leadSourceDetail: { type: String, default: null },
     portalToken: { type: String, default: null, index: true },
+    // Google Contacts mirror: the People API resource we created (so later
+    // edits update the same card, never a duplicate), the last sync time and
+    // the last error (usually a missing contacts permission).
+    googleContactId: { type: String, default: null },
+    googleContactSyncedAt: { type: Date, default: null },
+    googleContactError: { type: String, default: null },
     // Due diligence trail: when the firm last screened this client for a
     // conflict, and who did it. Null means it has never been recorded.
     conflictCheckedAt: { type: Date, default: null },

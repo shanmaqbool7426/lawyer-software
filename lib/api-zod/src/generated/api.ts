@@ -2140,6 +2140,7 @@ export const GetGoogleIntegrationResponse = zod.object({
   "lastError":    zod.string().nullish(),
   "syncedCount":  zod.number(),
   "errorCount":   zod.number(),
+  "contactsConnected": zod.boolean().optional(),
 });
 
 export const StartGoogleIntegrationResponse = zod.object({

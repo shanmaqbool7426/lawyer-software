@@ -261,8 +261,8 @@ function GoogleSyncPanel() {
     if (!flag) return;
     const reason = searchParams.get('reason');
     setNote(flag === 'connected'
-      ? { kind: 'ok', text: 'Google Calendar connected — court dates and bookings now sync both ways.' }
-      : { kind: 'err', text: CONNECT_ERRORS[reason ?? ''] ?? `Google Calendar could not connect: ${reason ?? 'unknown error'}.` });
+      ? { kind: 'ok', text: 'Google connected — court dates sync both ways and new clients save to Google Contacts.' }
+      : { kind: 'err', text: CONNECT_ERRORS[reason ?? ''] ?? `Google could not connect: ${reason ?? 'unknown error'}.` });
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.delete('google');
@@ -275,6 +275,9 @@ function GoogleSyncPanel() {
   const status     = statusQ.data;
   const connected  = status?.connected ?? false;
   const configured = status?.configured ?? false;
+  // Connected before Contacts was added to the consent: clients cannot save to
+  // the address book until the lawyer reconnects and ticks the Contacts box.
+  const contactsMissing = connected && status?.contactsConnected === false;
 
   const handleConnect = () => {
     setNote(null);
@@ -354,6 +357,7 @@ function GoogleSyncPanel() {
                 Two-way sync · {status?.syncedCount ?? 0} event{(status?.syncedCount ?? 0) === 1 ? '' : 's'} on the books
                 {(status?.errorCount ?? 0) > 0 ? ` · ${status?.errorCount} could not be sent` : ''}
                 {status?.lastSyncedAt ? ` · last sync ${new Date(status.lastSyncedAt).toLocaleString('en-CA', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ' · not synced yet'}
+                {' · '}{contactsMissing ? 'Google Contacts not granted' : 'new clients save to Google Contacts'}
               </div>
             </>
           ) : configured ? (
@@ -362,8 +366,9 @@ function GoogleSyncPanel() {
                 Google Calendar is not connected — your own meetings are not showing yet
               </div>
               <div className="muted" style={{ fontSize: 10.5, marginTop: 1 }}>
-                Connect once and leave <strong>both</strong> permission lines ticked on Google&apos;s screen: the Docketline
-                calendar (court dates go out) and “See and download any calendar you can access” (your own meetings come in, read-only).
+                Connect once and leave the calendar and contacts permission lines ticked on Google&apos;s screen: the Docketline
+                calendar (court dates go out), “See and download any calendar you can access” (your own meetings come in, read-only)
+                and Contacts (new clients save to your address book).
               </div>
             </>
           ) : (
@@ -384,7 +389,7 @@ function GoogleSyncPanel() {
                 {sync.isPending ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
                 {sync.isPending ? 'Syncing…' : 'Sync now'}
               </button>
-              {(status?.lastError || !status?.calendarName || (status?.errorCount ?? 0) > 0) && (
+              {(status?.lastError || !status?.calendarName || (status?.errorCount ?? 0) > 0 || contactsMissing) && (
                 <button className="button button-accent" style={{ minHeight: 30, padding: '0 10px', fontSize: 11 }}
                   onClick={handleReconnect} disabled={disconnect.isPending || start.isPending}
                   title="Grant calendar access again">
@@ -406,17 +411,19 @@ function GoogleSyncPanel() {
         </div>
       </div>
 
-      {(note || status?.lastError || (status?.errorCount ?? 0) > 0) && (
+      {(note || status?.lastError || contactsMissing || (status?.errorCount ?? 0) > 0) && (
         <div style={{
           marginTop: 8, display: 'flex', alignItems: 'flex-start', gap: 6, fontSize: 10.5, lineHeight: 1.5,
-          color: (note?.kind === 'err' || (!note && (status?.lastError || (status?.errorCount ?? 0) > 0))) ? 'hsl(var(--destructive))' : '#2e8f7b',
+          color: (note?.kind === 'err' || (!note && (status?.lastError || contactsMissing || (status?.errorCount ?? 0) > 0))) ? 'hsl(var(--destructive))' : '#2e8f7b',
         }}>
           <AlertCircle size={12} style={{ marginTop: 1, flexShrink: 0, opacity: note?.kind === 'err' ? 1 : 0.5 }} />
           <span>{
             note?.text
             ?? (status?.lastError
               ? `Last sync issue: ${status.lastError}`
-              : `${status?.errorCount} entr${status?.errorCount === 1 ? 'y' : 'ies'} could not be sent to Google — click Reconnect and sign in again, then Sync now.`)
+              : contactsMissing
+                ? 'Google Contacts permission is not granted — new clients are not being saved to your address book. Click Reconnect and tick Contacts on Google\'s screen.'
+                : `${status?.errorCount} entr${status?.errorCount === 1 ? 'y' : 'ies'} could not be sent to Google — click Reconnect and sign in again, then Sync now.`)
           }</span>
         </div>
       )}

@@ -1676,6 +1676,8 @@ export interface GoogleIntegrationStatus {
   lastError?: string | null;
   syncedCount: number;
   errorCount: number;
+  /** This Google connection may write Google Contacts (new clients save automatically). */
+  contactsConnected?: boolean;
 }
 
 export interface GoogleIntegrationStart {
