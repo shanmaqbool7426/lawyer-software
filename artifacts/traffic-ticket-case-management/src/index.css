@@ -1170,8 +1170,27 @@ body { font-weight: 500; font-size: 15px; -webkit-font-smoothing: auto; }
 .pagination-bar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-top:12px; padding-top:12px; border-top:1px solid hsl(var(--border)); }
 .pagination-pages { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
 .mobile-button-label { display:none; }
-.intake-month-label { display:none; }
+.intake-month-label { display:inline; font: 700 10px var(--app-font-mono); letter-spacing:.06em; text-transform:uppercase; color: hsl(var(--muted-foreground)); white-space:nowrap; }
 .db-panel .recharts-responsive-container { min-width: 0; }
+
+/* Cases toolbar: every control shares the row it lands on, so a wrapped
+   filter grows to fill the line instead of sitting alone on the left. */
+.cases-toolbar .input-wrap { flex: 2 1 260px; }
+.cases-toolbar select { flex: 1 1 150px; width: auto !important; min-width: 130px; }
+.cases-toolbar select[data-testid="select-case-sort"] { flex: 1 1 210px; }
+.cases-toolbar > span { flex: 1 1 260px; width: auto !important; display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.cases-toolbar > span > input[type="month"] { flex: 1 1 auto; width: auto !important; min-width: 0; }
+.cases-toolbar > .button { white-space: nowrap; }
+.cases-toolbar .case-alert-pill { margin-left: 0; }
+
+/* Page header: action buttons keep their labels on one line and never get
+   squeezed against the title copy on narrow laptops. */
+.section-head > .button-row { flex-shrink: 0; }
+.section-head .button-row .button { white-space: nowrap; }
+@media (max-width: 980px) {
+  .section-head { flex-wrap: wrap; gap: 12px; }
+  .section-head > .button-row { flex-wrap: wrap; }
+}
 
 @media (max-width: 720px) {
   /* Shell: compact brand bar, swipeable nav, no overflowing top bar */
@@ -1237,6 +1256,7 @@ body { font-weight: 500; font-size: 15px; -webkit-font-smoothing: auto; }
   .toolbar { padding: 12px; gap: 8px; }
   .toolbar .input-wrap { min-width: 0; flex: 1 1 100%; }
   .cases-toolbar > *, .clients-toolbar > * { flex: 1 1 100%; min-width: 0; width: 100% !important; }
+  .cases-toolbar > select, .cases-toolbar > span, .cases-toolbar > select[data-testid="select-case-sort"] { flex: 1 1 100% !important; width: 100% !important; }
   .cases-toolbar > span { display: flex; align-items: center; gap: 6px; }
   .cases-toolbar > span > svg { display:none; }
   .intake-month-label { display:inline; font: 700 10px var(--app-font-mono); letter-spacing:.06em; text-transform:uppercase; color: hsl(var(--muted-foreground)); white-space:nowrap; }
