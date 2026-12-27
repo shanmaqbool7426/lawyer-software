@@ -1160,4 +1160,141 @@ body { font-weight: 500; font-size: 15px; -webkit-font-smoothing: auto; }
 .appearance-alert .muted { color:hsl(var(--destructive) / .85); }
 .appearance-alert .countdown-badge { font-weight:700; }
 .case-alert-pill { margin-left:auto; display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border-radius:999px; background:hsl(var(--destructive)); color:#fff; font-size:12px; font-weight:700; white-space:nowrap; box-shadow:0 0 0 3px hsl(var(--destructive) / .16); animation:caseAlertPulse 1.8s ease-in-out infinite; }
-@keyframes caseAlertPulse { 0%, 100% { box-shadow:0 0 0 2px hsl(var(--destructive) / .16); } 50% { box-shadow:0 0 0 6px hsl(var(--destructive) / .07); } }
+@keyframes caseAlertPulse { 0%, 100% { box-shadow: 0 0 0 2px hsl(var(--destructive) / .16); } 50% { box-shadow: 0 0 0 6px hsl(var(--destructive) / .07); } }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   MOBILE RESPONSIVENESS — Overview, Cases and Clients
+   Phones get stacked cards instead of sideways-scrolling tables, a compact
+   top bar, full-width filters and dashboard panels that never overflow.
+══════════════════════════════════════════════════════════════════════════ */
+.pagination-bar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-top:12px; padding-top:12px; border-top:1px solid hsl(var(--border)); }
+.pagination-pages { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.mobile-button-label { display:none; }
+.intake-month-label { display:none; }
+.db-panel .recharts-responsive-container { min-width: 0; }
+
+@media (max-width: 720px) {
+  /* Shell: compact brand bar, swipeable nav, no overflowing top bar */
+  .mobile-top { padding: 0 14px; }
+  .mobile-top .brand-mark { width: 30px; height: 30px; font-size: 10px; }
+  .mobile-nav { padding: 8px 12px; gap: 6px; -webkit-overflow-scrolling: touch; scrollbar-width: none; mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent); -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent); }
+  .mobile-nav::-webkit-scrollbar { display: none; }
+  .mobile-nav .nav-link { flex: 0 0 auto; min-height: 36px; padding: 0 12px; font-size: 12.5px; gap: 7px; }
+  .mobile-nav .nav-link svg { width: 15px; height: 15px; }
+  .topbar { padding: 0 14px; gap: 8px; }
+  .topbar-crumb { flex: 1 1 auto; overflow: hidden; }
+  .topbar-crumb .muted { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topbar-tools { gap: 8px !important; flex-shrink: 0; }
+  .topbar-sync { display: none; }
+  .topbar-popover { right: -44px; }
+  .page-wrap { padding: 20px 14px 36px; }
+  .section-head { flex-wrap: wrap; gap: 12px; }
+  .section-head > .button-row { flex-wrap: wrap; }
+  .page-title { font-size: 28px; overflow-wrap: anywhere; }
+  .page-copy { font-size: 13.5px; }
+  .detail-card { padding: 16px; }
+  .detail-hero { padding: 0 0 16px; margin-bottom: 16px; }
+  .detail-hero .button-row { flex-wrap: wrap; width: 100%; }
+  .detail-hero .button-row .button { flex: 1 1 auto; }
+  .detail-hero .page-title { overflow-wrap: anywhere; }
+
+  /* Overview (Dashboard) */
+  .db-root { gap: 14px; }
+  .db-hero { gap: 12px; padding: 0 0 2px; }
+  .db-hero-title { font-size: 25px; }
+  .db-hero-sub { font-size: 13px; }
+  .db-hero-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; }
+  .db-hero-actions .button { width: 100%; padding: 0 10px; }
+  .db-hero-actions .button-accent { grid-column: 1 / -1; }
+  .kpi-grid { gap: 8px; }
+  .db-kpi { padding: 12px 12px 11px; border-radius: 12px; }
+  .db-kpi-icon { width: 30px; height: 30px; border-radius: 8px; }
+  .db-kpi-icon svg { width: 14px; height: 14px; }
+  .db-kpi-label { margin-top: 10px; font-size: 10px; letter-spacing: .05em; }
+  .db-kpi-value { font-size: 19px; margin-top: 5px; overflow-wrap: anywhere; }
+  .db-kpi-foot { font-size: 10.5px; }
+  .db-kpi-badge { font-size: 9px; padding: 2px 5px; }
+  .db-kpi-bar { margin-top: 9px; }
+  .db-row, .db-row-bottom { gap: 12px; }
+  .db-panel { padding: 14px 12px 12px; border-radius: 12px; }
+  .db-panel-head { flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+  .db-panel-title { font-size: 15px; }
+  .db-panel-sub { font-size: 11.5px; }
+  .db-revenue-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding-top: 12px; margin-top: 12px; }
+  .db-rev-item { padding: 0; }
+  .db-rev-value { font-size: 14px; }
+  .db-alert { padding: 12px; gap: 10px; }
+  .db-alert-row { flex-wrap: wrap; gap: 5px 8px; font-size: 12.5px; }
+  .db-alert-row > span:last-of-type { margin-left: 0 !important; }
+  .db-priority-row { gap: 8px; padding: 11px 6px; margin: 0 -6px; }
+  .db-priority-num { display: none; }
+  .db-priority-row > div:nth-child(3) > div:first-child { font-size: 13px; }
+  .db-collection-ring { gap: 12px; }
+  .db-payment-row { gap: 9px; padding: 9px 0; }
+  .empty-state { padding: 30px 14px; }
+
+  /* Toolbars: full-width controls stacked one per row */
+  .toolbar { padding: 12px; gap: 8px; }
+  .toolbar .input-wrap { min-width: 0; flex: 1 1 100%; }
+  .cases-toolbar > *, .clients-toolbar > * { flex: 1 1 100%; min-width: 0; width: 100% !important; }
+  .cases-toolbar > span { display: flex; align-items: center; gap: 6px; }
+  .cases-toolbar > span > svg { display:none; }
+  .intake-month-label { display:inline; font: 700 10px var(--app-font-mono); letter-spacing:.06em; text-transform:uppercase; color: hsl(var(--muted-foreground)); white-space:nowrap; }
+  .cases-toolbar > span > input[type="month"] { flex:1 1 auto; width:auto !important; min-width:0; }
+  .toolbar .button { justify-content: center; }
+  .case-alert-pill { margin-left: 0; justify-content: center; white-space: normal; text-align: center; }
+  .case-alert-pill svg { flex-shrink: 0; }
+
+  /* Tables become stacked cards */
+  .table-scroll.table-cards { overflow-x: visible; }
+  .data-table.responsive-table { min-width: 0; display: block; }
+  .responsive-table thead { display: none; }
+  .responsive-table tbody { display: flex; flex-direction: column; gap: 10px; padding: 10px; }
+  .responsive-table tr { display: grid; gap: 9px 10px; padding: 12px; border: 1px solid hsl(var(--border)); border-radius: 12px; background: hsl(var(--card)); box-shadow: var(--shadow-sm); }
+  .responsive-table td { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; padding: 0; border: 0; white-space: normal; font-size: 13px; overflow-wrap: anywhere; }
+  .responsive-table td[data-label]::before { content: attr(data-label); font: 700 10px var(--app-font-mono); letter-spacing: .06em; text-transform: uppercase; color: hsl(var(--muted-foreground)); }
+  .responsive-table td.cell-action { grid-column: 1 / -1; }
+  .responsive-table td.cell-action .button { width: 100%; min-height: 40px !important; justify-content: center; padding: 0 12px !important; }
+  .responsive-table td.cell-action .mobile-button-label, .button .mobile-button-label { display: inline; margin-left: 6px; font-weight: 600; }
+  .button-danger:disabled { opacity: .7; }
+
+  /* Cases register: 6-column card grid (text pairs, three money cells, action) */
+  .responsive-table.cases-table tr { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .cases-table td.cell-primary, .cases-table td.cell-secondary { grid-column: 1 / -1; }
+  .cases-table td.cell-primary { flex-direction: row; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; }
+  .cases-table td.cell-primary > div { margin-top: 0 !important; }
+  .cases-table td.cell-primary .data-link { font-size: 17px; font-weight: 800; }
+  .cases-table td.cell-secondary .data-link { font-size: 14.5px; }
+  .cases-table td.cell-secondary > div { margin-top: 0 !important; }
+  .cases-table td:nth-child(3), .cases-table td:nth-child(4), .cases-table td:nth-child(5), .cases-table td:nth-child(6) { grid-column: span 3; }
+  .cases-table td:nth-child(7), .cases-table td:nth-child(8), .cases-table td:nth-child(9) { grid-column: span 2; }
+  .cases-table tr.case-row-alert { border-color: hsl(var(--destructive) / .4); background: hsl(0 84% 97%); border-left: 4px solid hsl(var(--destructive)); }
+  .cases-table tr.case-row-alert td:first-child { box-shadow: none; }
+
+  /* Clients directory: name + contact full width, source and date side by side */
+  .responsive-table.clients-table tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .clients-table td.cell-primary, .clients-table td.cell-secondary { grid-column: 1 / -1; }
+  .clients-table td.cell-primary .data-link { font-size: 15px; }
+  .clients-table td.cell-primary > div, .clients-table td.cell-secondary > div { margin-top: 0 !important; }
+
+  /* Client profile cases table */
+  .responsive-table.client-cases-table tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .client-cases-table td.cell-primary, .client-cases-table td[data-label="Offence"], .client-cases-table td[data-label="Balance"] { grid-column: 1 / -1; }
+  .client-cases-table td.cell-primary { flex-direction: row; align-items: baseline; justify-content: space-between; gap: 4px 10px; }
+  .client-cases-table td.cell-primary > div { margin-top: 0 !important; }
+  .client-cases-table td.cell-primary .data-link { font-size: 16px; font-weight: 800; }
+  .client-cases-table td[data-label="Offence"] > div:first-child { font-size: 13px !important; }
+
+  /* Pagination: wraps and centres */
+  .pagination-bar { justify-content: center; gap: 8px; padding: 12px 12px 0; margin-top: 0; }
+  .pagination-bar > .muted { flex: 1 1 100%; text-align: center; }
+  .pagination-pages { justify-content: center; gap: 5px; }
+  .pagination-pages .button { min-height: 40px !important; padding: 0 12px !important; }
+}
+
+@media (max-width: 380px) {
+  .db-kpi { padding: 10px 10px 9px; }
+  .db-kpi-value { font-size: 17px; }
+  .kpi-grid { gap: 6px; }
+  .responsive-table tr { padding: 10px; }
+}
