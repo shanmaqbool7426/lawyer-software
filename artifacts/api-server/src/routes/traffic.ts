@@ -1224,6 +1224,59 @@ router.post("/cases/:id/court-dates", async (req, res): Promise<void> => {
   );
 });
 
+router.patch("/cases/:id/court-dates/:courtDateId", async (req, res): Promise<void> => {
+  const tenantId = tenantOf(res);
+  const params = DeleteCourtDateParams.safeParse(req.params);
+  const parsed = CreateCourtDateBody.safeParse(req.body);
+  if (!params.success) {
+    res.status(400).json({ error: params.error.message });
+    return;
+  }
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.message });
+    return;
+  }
+  const caseItem = await CaseModel.findOne({ id: params.data.id, tenantId }).lean();
+  if (!caseItem) {
+    res.status(404).json({ error: "Case not found" });
+    return;
+  }
+  const data = parsed.data;
+  const updated = await CourtDateModel.findOneAndUpdate(
+    { id: params.data.courtDateId, caseId: params.data.id, tenantId },
+    {
+      $set: {
+        date: data.date.toISOString().slice(0, 10),
+        time: data.time || null,
+        court: data.court || null,
+        roomNumber: data.roomNumber || null,
+        outcome: data.outcome || null,
+        notes: data.notes || null,
+      },
+    },
+    { new: true },
+  ).lean();
+  if (!updated) {
+    res.status(404).json({ error: "Court date not found" });
+    return;
+  }
+  await CaseModel.updateOne({ id: params.data.id, tenantId }, { $set: { updatedAt: new Date() } });
+  // Re-project the edited date into the schedule so the calendar row (and its
+  // Google event, when connected) moves with it.
+  await mirrorCourtDate(tenantId, updated.id);
+  res.json(
+    CreateCourtDateResponse.parse({
+      id: updated.id,
+      date: updated.date,
+      time: updated.time,
+      court: updated.court,
+      roomNumber: updated.roomNumber,
+      outcome: updated.outcome,
+      notes: updated.notes,
+    }),
+  );
+});
+
 router.delete("/cases/:id/court-dates/:courtDateId", async (req, res): Promise<void> => {
   const tenantId = tenantOf(res);
   const parsed = DeleteCourtDateParams.safeParse(req.params);

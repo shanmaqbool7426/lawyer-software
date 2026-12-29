@@ -253,11 +253,11 @@ export interface CaseUpdate {
   intakeDate?: string;
   offenceDate?: string;
   tickets?: CaseTicket[];
-  ticketNumber?: string;
-  statuteCode?: string;
-  offenceDescription?: string;
-  officeCode?: string;
-  courtLocation?: string;
+  ticketNumber?: string | null;
+  statuteCode?: string | null;
+  offenceDescription?: string | null;
+  officeCode?: string | null;
+  courtLocation?: string | null;
   responseDeadline?: string | null;
   filedDate?: string | null;
   /** Date the client signed the retainer; only these files count as clients and revenue. */

@@ -271,6 +271,11 @@
 .case-strip-cell { background:hsl(var(--card)); padding:12px 14px; }
 .case-strip-cell span { display:block; color:hsl(var(--muted-foreground)); font:700 9px var(--app-font-mono); text-transform:uppercase; letter-spacing:.05em; }
 .case-strip-cell strong { display:flex; align-items:center; gap:7px; flex-wrap:wrap; font:600 12.5px var(--app-font-mono); margin-top:6px; }
+.notes-list { display:flex; flex-direction:column; margin-top:12px; }
+.note-row { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; padding:10px 0; border-top:1px solid hsl(var(--border)); }
+.note-meta { color:hsl(var(--muted-foreground)); font:700 10px var(--app-font-mono); text-transform:uppercase; letter-spacing:.04em; }
+.note-text { font-size:12px; line-height:1.5; margin-top:4px; white-space:pre-wrap; overflow-wrap:anywhere; }
+@media (max-width: 720px) { .note-row { flex-wrap:wrap; } }
 .timeline { position:relative; padding-left:25px; }
 .timeline:before { content:''; position:absolute; left:5px; top:5px; bottom:3px; width:1px; background:hsl(var(--border)); }
 .timeline-item { position:relative; padding-bottom:22px; }
