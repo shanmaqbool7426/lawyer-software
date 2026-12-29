@@ -81,4 +81,3 @@ __pycache__/
 
 # Local agent harness scratch data
 .conversation/hall9/
-config.bat
