@@ -1,20 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import * as Dialog from '@radix-ui/react-dialog';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  AlertCircle, Camera, Check, ChevronLeft, ChevronRight, Download, Eye, FileText, Image as ImageIcon, Loader2, Paperclip, Trash2, Upload, X,
+  AlertCircle, Check, ChevronLeft, ChevronRight, Download, Eye, FileText, Image as ImageIcon, Loader2, ScanLine, Trash2, X,
 } from 'lucide-react';
 import {
   getGetCaseQueryKey, getListCaseDocumentsQueryKey, getListCasesQueryKey,
   useDeleteDocument, useListCaseDocuments, useUpdateDocument,
 } from '@workspace/api-client-react';
 import type { DocumentCategory, DocumentSummary } from '@workspace/api-client-react';
-import { CASE_FILE, CATEGORY_LABEL, neededCategories } from '@/lib/caseFile';
+import { CASE_FILE, CATEGORY_LABEL } from '@/lib/caseFile';
 import { formatBytes, prepareChecked } from '@/lib/upload';
 import { readDocumentDataUrl, uploadDocument } from '@/lib/docTransfer';
 import { PdfPages } from '@/components/PdfPages';
-
-type CaseFacts = Parameters<typeof neededCategories>[0];
+import { FileDropZone } from '@/components/PaperworkPicker';
+import { ScanToCase } from '@/components/ScanToCase';
 
 type QueueItem = {
   key: string;
@@ -96,11 +97,15 @@ function DocThumb({ caseId, doc }: { caseId: string; doc: DocumentSummary }) {
 }
 
 /**
- * The case file: what paper this matter holds, what it still needs, and one
- * place to put the rest — every page of the bundle goes in together, sorts
- * itself by name, and opens side by side in the preview.
+ * Upload, organize and preview documents for one case.
  */
-export function CaseDocuments({ caseId, facts }: { caseId: string; facts: CaseFacts }) {
+export function CaseDocuments({ caseId, caseNumber, clientName, heading }: {
+  caseId: string;
+  caseNumber: number;
+  clientName: string;
+  heading: React.ReactNode;
+}) {
+  const [scanOpen, setScanOpen] = useState(false);
   const queryClient = useQueryClient();
   const docsQuery = useListCaseDocuments(caseId, { query: { queryKey: getListCaseDocumentsQueryKey(caseId), staleTime: 10000 } });
   const docs = useMemo(() => docsQuery.data?.data ?? [], [docsQuery.data?.data]);
@@ -118,7 +123,8 @@ export function CaseDocuments({ caseId, facts }: { caseId: string; facts: CaseFa
   const cameraRef = useRef<HTMLInputElement>(null);
   const pickTarget = useRef<DocumentCategory | null>(null);
   const busy = useRef(false);
-  const pending = useRef<{ key: string; file: File; category: DocumentCategory | null }[]>([]);
+  type AutoJob = { active: () => boolean; finish: (error: string) => void };
+  const pending = useRef<{ key: string; file: File; category: DocumentCategory | null; auto?: AutoJob }[]>([]);
   // Guards against an older page finishing its read after a newer one opened.
   const openToken = useRef(0);
   const viewerUrl = useRef<string | null>(null);
@@ -135,9 +141,6 @@ export function CaseDocuments({ caseId, facts }: { caseId: string; facts: CaseFa
 
   // Reading order: the order the matter collects the papers in.
   const ordered = useMemo(() => CASE_FILE.flatMap((entry) => byCategory.get(entry.key) ?? []), [byCategory]);
-
-  const needed = neededCategories(facts);
-  const missing = needed.filter((key) => !byCategory.has(key));
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: getListCaseDocumentsQueryKey(caseId) });
@@ -158,17 +161,27 @@ export function CaseDocuments({ caseId, facts }: { caseId: string; facts: CaseFa
       while (pending.current.length) {
         const next = pending.current.shift()!;
         patchQueue(next.key, { state: 'uploading' });
+        const fail = (error: string) => {
+          patchQueue(next.key, { state: 'error', error });
+          next.auto?.finish(error);
+        };
         const prepared = await prepareChecked(next.file);
         if ('error' in prepared) {
-          patchQueue(next.key, { state: 'error', error: prepared.error });
+          fail(prepared.error);
+          continue;
+        }
+        // A scan can be waiting behind other uploads when its window closes.
+        if (next.auto && !next.auto.active()) {
+          fail(`${next.file.name}: scan session stopped before upload.`);
           continue;
         }
         try {
           const saved = await uploadDocument(caseId, prepared.file, next.category);
           patchQueue(next.key, { state: 'done', category: saved.category });
+          next.auto?.finish('');
         } catch (err) {
           const reason = err instanceof Error && err.message ? err.message : 'upload failed. Check the connection and try again.';
-          patchQueue(next.key, { state: 'error', error: `${next.file.name}: ${reason}` });
+          fail(`${next.file.name}: ${reason}`);
         }
         refresh();
       }
@@ -177,9 +190,9 @@ export function CaseDocuments({ caseId, facts }: { caseId: string; facts: CaseFa
     }
   };
 
-  const enqueue = (files: File[], category: DocumentCategory | null) => {
+  const enqueue = (files: File[], category: DocumentCategory | null, auto?: AutoJob) => {
     if (!files.length) return;
-    const items = files.map((file, index) => ({ key: `${Date.now()}-${index}-${file.name}`, file, category }));
+    const items = files.map((file, index) => ({ key: `${Date.now()}-${index}-${file.name}`, file, category, auto }));
     pending.current.push(...items);
     setQueue((current) => [
       ...current.filter((item) => item.state !== 'done'),
@@ -191,6 +204,7 @@ export function CaseDocuments({ caseId, facts }: { caseId: string; facts: CaseFa
   // Screenshots of an emailed notice go straight onto the file with Ctrl+V,
   // unless the person is typing somewhere.
   useEffect(() => {
+    if (scanOpen) return;
     const onPaste = (event: ClipboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
@@ -203,7 +217,7 @@ export function CaseDocuments({ caseId, facts }: { caseId: string; facts: CaseFa
     return () => document.removeEventListener('paste', onPaste);
     // enqueue only touches refs and state setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [caseId]);
+  }, [caseId, scanOpen]);
 
   const openPicker = (category: DocumentCategory | null, camera = false) => {
     pickTarget.current = category;
@@ -221,7 +235,7 @@ export function CaseDocuments({ caseId, facts }: { caseId: string; facts: CaseFa
       event.preventDefault();
       event.stopPropagation();
       setDragOver(null);
-      enqueue(filesFromTransfer(event.dataTransfer.files), target === 'any' ? null : target);
+      if (!scanOpen) enqueue(filesFromTransfer(event.dataTransfer.files), target === 'any' ? null : target);
     },
   });
 
@@ -304,51 +318,33 @@ export function CaseDocuments({ caseId, facts }: { caseId: string; facts: CaseFa
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  const onFileCount = needed.length - missing.length;
   const uploading = queue.some((item) => item.state === 'waiting' || item.state === 'uploading');
   const current = viewing != null ? ordered[viewing] : null;
 
   return (
-    <section className={`card detail-card casefile${dragOver === 'any' ? ' casefile-drag' : ''}`} data-testid="section-documents" {...dropProps('any')}>
+    <section className="card detail-card casefile" data-testid="section-documents" {...dropProps('any')}>
       <input ref={pickRef} type="file" multiple accept={ACCEPT} hidden data-testid="input-file-upload" onChange={onPicked} />
       <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden data-testid="input-camera-upload" onChange={onPicked} />
 
-      <div className="section-head">
-        <div>
-          <div className="section-title">
-            Case file {docs.length > 0 && <span className="muted" data-testid="text-doc-count">· {docs.length}</span>}
-          </div>
-          <div className="section-kicker">
-            {missing.length === 0
-              ? 'Every paper this matter needs right now is on file.'
-              : <>Still needed: <strong data-testid="text-docs-missing">{missing.map((key) => CATEGORY_LABEL[key]).join(' · ')}</strong></>}
-          </div>
-        </div>
-        <span className={`casefile-score${missing.length === 0 ? ' casefile-score-done' : ''}`} data-testid="text-docs-score">
-          {onFileCount}/{needed.length} needed
-        </span>
+      <div className="section-head casefile-head">
+        {heading}
+        {docs.length > 0 && <span className="muted" data-testid="text-doc-count">{docs.length} {docs.length === 1 ? 'file' : 'files'}</span>}
+        <Dialog.Root open={scanOpen} onOpenChange={setScanOpen}>
+          <Dialog.Trigger asChild>
+            <button type="button" className="button button-ghost" data-testid="button-scan-to-case">
+              <ScanLine size={15} aria-hidden="true" /> Scan to case
+            </button>
+          </Dialog.Trigger>
+          {scanOpen && <ScanToCase caseNumber={caseNumber} clientName={clientName}
+            onAuto={(file, active) => new Promise<string>(finish => enqueue([file], 'other', { active, finish }))}
+            onUpload={(files, category) => {
+              setScanOpen(false);
+              enqueue(files, category);
+            }} />}
+        </Dialog.Root>
       </div>
 
-      {/* One door for everything: the whole bundle goes in together. */}
-      <div
-        className={`casefile-intake${dragOver === 'any' ? ' casefile-drag' : ''}`}
-        data-testid="button-drop-any"
-        onClick={() => openPicker(null)}
-      >
-        <span className="casefile-intake-icon"><Paperclip size={18} /></span>
-        <span className="casefile-intake-copy">
-          <strong>{uploading ? 'Uploading…' : 'Upload the whole bundle at once'}</strong>
-          <span>Choose or drop every page together — ticket, licence, ID, letters. Each file sorts itself by name, and any tile opens in the preview. Ctrl+V pastes a screenshot.</span>
-        </span>
-        <span className="casefile-intake-actions" onClick={(event) => event.stopPropagation()}>
-          <button type="button" className="button button-primary" data-testid="button-choose-files" onClick={() => openPicker(null)}>
-            <Upload size={14} /> Choose files
-          </button>
-          <button type="button" className="button button-ghost" data-testid="button-camera-any" aria-label="Take a photo" title="Take a photo" onClick={() => openPicker(null, true)}>
-            <Camera size={15} />
-          </button>
-        </span>
-      </div>
+      <FileDropZone dragging={dragOver === 'any'} busy={uploading} choose={() => openPicker(null)} camera={() => openPicker(null, true)} />
 
       {queue.length > 0 && (
         <div className="casefile-queue" data-testid="list-upload-queue">

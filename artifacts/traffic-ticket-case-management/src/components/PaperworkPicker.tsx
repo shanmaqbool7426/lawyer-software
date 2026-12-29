@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Camera, ChevronLeft, ChevronRight, FileText, Loader2, Paperclip, Trash2, Upload, X } from 'lucide-react';
+import { Camera, ChevronLeft, ChevronRight, CloudUpload, FileText, Loader2, Trash2, Upload, X } from 'lucide-react';
 import type { DocumentCategory } from '@workspace/api-client-react';
 import { CASE_FILE } from '@/lib/caseFile';
 import { formatBytes, prepareChecked, type PreparedFile } from '@/lib/upload';
@@ -20,6 +20,31 @@ const draftKey = () =>
 const filesFromTransfer = (list: FileList | null | undefined) => Array.from(list ?? []).filter((file) => file.size > 0);
 
 const blobUrl = async (dataUrl: string) => URL.createObjectURL(await (await fetch(dataUrl)).blob());
+
+// The enclosing card handles drops so files can also land on the gallery.
+export function FileDropZone({ intake = false, dragging, busy, choose, camera }: {
+  intake?: boolean;
+  dragging: boolean;
+  busy: boolean;
+  choose: () => void;
+  camera: () => void;
+}) {
+  return (
+    <div className={`file-drop${dragging ? ' is-dragging' : ''}`} data-testid={intake ? undefined : 'button-drop-any'}>
+      <button type="button" className="file-drop-choose" data-testid={intake ? 'button-pick-paperwork' : 'button-choose-files'}
+        disabled={intake && busy} onClick={choose}>
+        <span className="file-drop-icon" aria-hidden="true">{busy ? <Loader2 className="animate-spin" size={21} /> : <CloudUpload size={23} />}</span>
+        <span aria-live="polite">{dragging ? 'Drop files here' : busy ? intake ? 'Saving…' : 'Uploading…' : (
+          <>Drop files or <span className="file-drop-browse">browse</span></>
+        )}</span>
+      </button>
+      <button type="button" className="button button-ghost file-drop-camera" data-testid={intake ? 'button-camera-paperwork' : 'button-camera-any'}
+        disabled={intake && busy} aria-label="Take a photo" title="Take a photo" onClick={camera}>
+        <Camera size={17} />
+      </button>
+    </div>
+  );
+}
 
 /**
  * The paperwork step of the intake: every page goes in at once — drag a whole
@@ -100,13 +125,14 @@ export function PaperworkPicker({ files, busy, setFiles }: {
 
   return (
     <div
-      className={`paper-picker${dragOver ? ' casefile-drag' : ''}`}
+      className="paper-picker"
       data-testid="paperwork-picker"
-      onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
+      onDragOver={(event) => { event.preventDefault(); setDragOver(!busy); }}
       onDragLeave={() => setDragOver(false)}
       onDrop={(event) => {
         event.preventDefault();
         setDragOver(false);
+        if (busy) return;
         const dropped = filesFromTransfer(event.dataTransfer.files);
         if (dropped.length) void add(dropped);
       }}
@@ -114,31 +140,9 @@ export function PaperworkPicker({ files, busy, setFiles }: {
       <input ref={pickRef} type="file" multiple accept={ACCEPT} hidden data-testid="input-paperwork" onChange={take} />
       <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden data-testid="input-paperwork-camera" onChange={take} />
 
-      <div className="paper-picker-head">
-        <div className="paper-picker-copy">
-          <div className="paper-picker-title">
-            <Paperclip size={14} /> {busy ? 'Reading the pages…' : 'Upload the whole bundle at once'}
-          </div>
-          <div className="paper-picker-hint">
-            Pick every page together — notice, licence, ID, letters. The type is read from each file name;
-            change it under any thumbnail if the guess is wrong.
-          </div>
-        </div>
-        <div className="paper-picker-actions">
-          <button type="button" className="button button-primary" data-testid="button-pick-paperwork" disabled={busy} onClick={() => pickRef.current?.click()}>
-            {busy ? <Loader2 className="animate-spin" size={14} /> : <Upload size={14} />} Choose files
-          </button>
-          <button type="button" className="button button-ghost" data-testid="button-camera-paperwork" disabled={busy} aria-label="Take a photo" title="Take a photo" onClick={() => cameraRef.current?.click()}>
-            <Camera size={15} />
-          </button>
-        </div>
-      </div>
+      <FileDropZone intake dragging={dragOver} busy={busy} choose={() => pickRef.current?.click()} camera={() => cameraRef.current?.click()} />
 
-      {files.length === 0 ? (
-        <button type="button" className="paper-drop-empty" onClick={() => pickRef.current?.click()}>
-          Drop photos or PDFs here — as many as you have — or click to choose
-        </button>
-      ) : (
+      {files.length > 0 && (
         <>
           <div className="paper-grid" data-testid="list-paperwork">
             {files.map((item, index) => (

@@ -78,6 +78,7 @@
     "@clerk/react": "^6.14.8",
     "@clerk/themes": "^2.4.57",
     "@react-pdf/renderer": "^4.9.0",
+    "pdf-lib": "^1.17.1",
     "pdfjs-dist": "4.10.38"
   }
 }

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import * as Dialog from '@radix-ui/react-dialog';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
@@ -7,7 +8,7 @@ import {
   AlertCircle, AlertTriangle, ArrowDownToLine, ArrowLeft, ArrowRight, BadgeCheck, BarChart3, Bell, BriefcaseBusiness,
   Calendar, CalendarClock, Camera, Check, ClipboardList, Copy, Download, ExternalLink, Eye, FilePlus2,
   FileSpreadsheet, FileText, FolderOpen, Import, KeyRound, LayoutDashboard, Link2, Loader2, LogOut, Mail,
-  NotebookPen, PenLine, Phone, Plus, Receipt, Search, Settings2, Trash2, TrendingUp,
+  NotebookPen, PenLine, Phone, Plus, Receipt, Search, Settings2, Ticket, Trash2, TrendingUp,
   Upload, UserRound, Users, UsersRound, X, ReceiptText, Wallet, CalendarDays, Gavel, RefreshCw, MessageCircle,
 } from 'lucide-react';
 import { InvoicesPage, NewInvoicePage, EditInvoicePage, InvoiceDetailPage } from '@/pages/invoices';
@@ -40,7 +41,7 @@ import {
   useRevokePortalLink, useSendPortalEmail, useRefundCasePayment, useUpdateCase, useUpdateCaseNote, useUpdateClient, useVoidCasePayment,
   useGetSignatureRecord, useSendSignatureRequest,
 } from '@workspace/api-client-react';
-import type { Case, CaseDetail, Client, Payment, SignatureRecord } from '@workspace/api-client-react';
+import type { Case, CaseDetail, CaseUpdate, Client, Payment, SignatureRecord } from '@workspace/api-client-react';
 import { Link, Redirect, Route, Router as WouterRouter, Switch, useLocation, useParams } from 'wouter';
 import { invoiceShareMessage, invoiceTag, whatsappShareUrl } from '@/lib/share';
 
@@ -88,6 +89,26 @@ const courtTimeLabel = (value?: string | null) => {
   const hour = hours % 12 === 0 ? 12 : hours % 12;
   return `${hour}:${match[2]} ${hours >= 12 ? 'p.m.' : 'a.m.'}`;
 };
+const courtTimes = Array.from({ length: 24 * 4 }, (_, slot) => {
+  const hour = String(Math.floor(slot / 4)).padStart(2, '0');
+  const minute = String((slot % 4) * 15).padStart(2, '0');
+  return `${hour}:${minute}`;
+});
+
+function CourtTimeSelect({ id, value, onChange }: { id: string; value: string; onChange: (time: string) => void }) {
+  const option = (time: string) => <option key={time} value={time}>{courtTimeLabel(time)}</option>;
+  return (
+    <select className="select" id={id} data-testid={id} value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">No time set</option>
+      {/* Keep previously recorded times exact when editing other court details. */}
+      {value && !courtTimes.includes(value) && option(value)}
+      <optgroup label="Daytime">{courtTimes.slice(8 * 4, 18 * 4).map(option)}</optgroup>
+      <optgroup label="Evening">{courtTimes.slice(18 * 4).map(option)}</optgroup>
+      <optgroup label="Before 8 a.m.">{courtTimes.slice(0, 8 * 4).map(option)}</optgroup>
+    </select>
+  );
+}
+
 // Where an appearance is called: the date's own courthouse and room when the
 // notice named them, otherwise the ones recorded on the file.
 const courtWhere = (
@@ -1084,7 +1105,13 @@ function Cases() {
   useEffect(() => { setPage(1); }, [filters, sort]);
   return <><PageHeader eyebrow="Operations / Register" title="Cases" copy="Search the docket, spot balances, and move the next matter forward." action={<Link href="/cases/new" className="button button-accent" data-testid="link-cases-new"><Plus size={16} /> New case</Link>} />
     <section className="card table-card"><div className="toolbar cases-toolbar"><div className="input-wrap"><Search /><input className="field" data-testid="input-case-search" placeholder="Search client, phone, ticket, plate, court file, or case no." value={search} onChange={(e) => setSearch(e.target.value)} /></div><select className="select" data-testid="select-case-status" style={{ width: 145 }} value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All statuses</option>{statuses.map((item) => <option value={item} key={item}>{item}</option>)}<option value="Not Retained">Not Retained (no signed retainer)</option></select><select className="select" data-testid="select-case-source" style={{ width: 145 }} value={source} onChange={(e) => setSource(e.target.value)}><option value="">All sources</option>{leadSources.map((item) => <option value={item} key={item}>{item}</option>)}</select><button className={`button ${outstanding ? 'button-accent' : 'button-ghost'}`} data-testid="button-outstanding-filter" onClick={() => setOutstanding((value) => !value)}><Receipt size={14} /> Pending only</button><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }} title="Show only cases taken in this month"><CalendarDays size={14} style={{ color: 'hsl(var(--muted-foreground))' }} /><span className="intake-month-label">Intake month</span><input type="month" className="field" data-testid="input-case-intake-month" aria-label="Intake month" value={intakeMonth} onChange={(e) => setIntakeMonth(e.target.value)} style={{ width: 168 }} />{intakeMonth && <button type="button" className="button button-ghost" data-testid="button-clear-intake-month" aria-label="Show all intake months" title="Show all intake months" onClick={() => setIntakeMonth('')} style={{ minHeight: 38, padding: '0 8px' }}><X size={13} /></button>}</span><select className="select" data-testid="select-case-sort" style={{ width: 160 }} value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}><option value="appearance">Next appearance (soonest)</option><option value="updatedAt">Recently updated</option><option value="caseNumber">Newest case first</option><option value="balanceOwing">Pending amount</option><option value="nextFollowUpDate">Follow-up date</option></select>{urgentAppearances > 0 && <span className="case-alert-pill" data-testid="pill-urgent-appearances"><AlertTriangle size={14} /> {urgentAppearances} appearance{urgentAppearances === 1 ? '' : 's'} this week</span>}</div>
-      {cases.isLoading ? <LoadingState rows={7} /> : cases.isError ? <ErrorState onRetry={() => cases.refetch()} /> : rows.length === 0 ? <EmptyState title="No cases found" copy="Try a different search or clear your filters." action={<button className="button button-ghost" data-testid="button-clear-case-filters" onClick={() => { setSearch(''); setStatus(''); setSource(''); setOutstanding(false); setIntakeMonth(''); setPage(1); }}>Clear filters</button>} /> : <div className="table-scroll table-cards"><table className="data-table responsive-table cases-table"><thead><tr><th>Case</th><th>Client</th><th>Status</th><th>Intake</th><th>Appearance</th><th>Next follow-up</th><th>Total Payable</th><th>Received</th><th>Pending</th><th /></tr></thead><tbody>{rows.map((item) => { const nextDays = daysUntil(item.nextAppearanceDate); const urgent = nextDays !== null && nextDays >= 0 && nextDays <= 7; return <tr key={item.id} data-testid={`row-case-${item.id}`} className={urgent ? 'case-row-alert' : undefined}><td className="cell-primary"><Link href={`/cases/${item.id}`} className="data-link mono" data-testid={`link-case-${item.id}`}>#{item.caseNumber}</Link><div className="muted mono" style={{ marginTop: 4 }}>{(item.tickets?.[0]?.ticketNumber || item.ticketNumber || 'No ticket no.') + (item.tickets && item.tickets.length > 1 ? ` · ${item.tickets.length} tickets` : '')}</div></td><td className="cell-secondary"><Link href={`/cases/${item.id}`} className="data-link" data-testid={`link-client-case-${item.id}`}>{item.clientName}</Link><div className="muted" style={{ marginTop: 4 }}>{item.tickets && item.tickets.length > 1 ? `${item.tickets.length} tickets on one case` : item.offenceDescription || item.statuteCode || 'Traffic matter'}</div></td><td data-label="Status"><StatusPill status={item.status} />{(() => { const cats = item.documentCategories ?? []; if (cats.length > 0) return null; const gaps = missingCategories(item, cats); return gaps.length ? <div className="casefile-missing" data-testid={`text-missing-docs-${item.id}`} title={`Missing: ${gaps.map((key) => CATEGORY_LABEL[key]).join(', ')}`}>Missing {gaps.length === 1 ? CATEGORY_LABEL[gaps[0]].toLowerCase() : `${gaps.length} papers`}</div> : null; })()}</td><td className="mono" data-label="Intake" data-testid={`text-intake-${item.id}`} title={item.intakeDate ? dateLabel(item.intakeDate) : undefined}>{compactDate(item.intakeDate)}</td><td data-label="Appearance" className={urgent ? 'appearance-alert' : undefined}>{item.nextAppearanceDate ? <><div className="mono" style={{ fontWeight: urgent ? 700 : 500 }}>{compactDate(item.nextAppearanceDate)}{item.nextAppearanceTime ? <span className="muted" style={{ fontWeight: 400 }}> · {courtTimeLabel(item.nextAppearanceTime)}</span> : null}</div><CountdownBadge date={item.nextAppearanceDate} /></> : <span className="muted">—</span>}</td><td className="mono" data-label="Follow-up">{compactDate(item.nextFollowUpDate)}</td><td className="mono" data-label="Payable">{money(item.totalFee)}</td><td className="mono" data-label="Received" style={{ color: 'hsl(var(--chart-2))' }}>{money(Math.max(0, item.amountReceived ?? 0))}</td><td className="mono" data-label="Pending" style={{ color: item.balanceOwing > 0 ? 'hsl(var(--accent))' : 'hsl(var(--chart-2))' }}>{money(item.balanceOwing)}</td><td className="cell-action"><Link href={`/cases/${item.id}`} className="button button-ghost" data-testid={`button-open-case-${item.id}`} style={{ minHeight: 28, padding: '0 8px' }}>Open</Link></td></tr>; })}</tbody></table></div>}
+      {cases.isLoading ? <LoadingState rows={7} /> : cases.isError ? <ErrorState onRetry={() => cases.refetch()} /> : rows.length === 0 ? <EmptyState title="No cases found" copy="Try a different search or clear your filters." action={<button className="button button-ghost" data-testid="button-clear-case-filters" onClick={() => { setSearch(''); setStatus(''); setSource(''); setOutstanding(false); setIntakeMonth(''); setPage(1); }}>Clear filters</button>} /> : <div className="table-scroll table-cards"><table className="data-table responsive-table cases-table"><thead><tr><th>Case</th><th>Client</th><th>Status</th><th>Intake</th><th>Appearance</th><th>Next follow-up</th><th>Total Payable</th><th>Received</th><th>Pending</th><th /></tr></thead><tbody>{rows.map((item) => {
+        const nextDays = daysUntil(item.nextAppearanceDate);
+        const urgent = nextDays !== null && nextDays >= 0 && nextDays <= 7;
+        const description = item.tickets && item.tickets.length > 1
+          ? `${item.tickets.length} tickets on one case`
+          : item.offenceDescription || item.statuteCode || 'Traffic matter';
+        return <tr key={item.id} data-testid={`row-case-${item.id}`} className={urgent ? 'case-row-alert' : undefined}><td className="cell-primary"><Link href={`/cases/${item.id}`} className="data-link mono" data-testid={`link-case-${item.id}`}>#{item.caseNumber}</Link><div className="muted mono" style={{ marginTop: 4 }}>{(item.tickets?.[0]?.ticketNumber || item.ticketNumber || 'No ticket no.') + (item.tickets && item.tickets.length > 1 ? ` · ${item.tickets.length} tickets` : '')}</div></td><td className="cell-secondary"><Link href={`/cases/${item.id}`} className="data-link" data-testid={`link-client-case-${item.id}`}>{item.clientName}</Link><div className="muted case-description" title={description}>{description}</div></td><td data-label="Status"><StatusPill status={item.status} />{(() => { const cats = item.documentCategories ?? []; if (cats.length > 0) return null; const gaps = missingCategories(item, cats); return gaps.length ? <div className="casefile-missing" data-testid={`text-missing-docs-${item.id}`} title={`Missing: ${gaps.map((key) => CATEGORY_LABEL[key]).join(', ')}`}>Missing {gaps.length === 1 ? CATEGORY_LABEL[gaps[0]].toLowerCase() : `${gaps.length} papers`}</div> : null; })()}</td><td className="mono" data-label="Intake" data-testid={`text-intake-${item.id}`} title={item.intakeDate ? dateLabel(item.intakeDate) : undefined}>{compactDate(item.intakeDate)}</td><td data-label="Appearance" className={urgent ? 'appearance-alert' : undefined}>{item.nextAppearanceDate ? <><div className="mono" style={{ fontWeight: urgent ? 700 : 500 }}>{compactDate(item.nextAppearanceDate)}{item.nextAppearanceTime ? <span className="muted" style={{ fontWeight: 400 }}> · {courtTimeLabel(item.nextAppearanceTime)}</span> : null}</div><CountdownBadge date={item.nextAppearanceDate} /></> : <span className="muted">—</span>}</td><td className="mono" data-label="Follow-up">{compactDate(item.nextFollowUpDate)}</td><td className="mono" data-label="Payable">{money(item.totalFee)}</td><td className="mono" data-label="Received" style={{ color: 'hsl(var(--chart-2))' }}>{money(Math.max(0, item.amountReceived ?? 0))}</td><td className="mono" data-label="Pending" style={{ color: item.balanceOwing > 0 ? 'hsl(var(--accent))' : 'hsl(var(--chart-2))' }}>{money(item.balanceOwing)}</td><td className="cell-action"><Link href={`/cases/${item.id}`} className="button button-ghost" data-testid={`button-open-case-${item.id}`} style={{ minHeight: 28, padding: '0 8px' }}>Open</Link></td></tr>; })}</tbody></table></div>}
       <PaginationControls page={cases.data?.page ?? 1} pageSize={cases.data?.pageSize ?? PAGE_SIZE} total={cases.data?.total ?? 0} onPageChange={setPage} />
     </section>
   </>;
@@ -1168,9 +1195,6 @@ function TicketRowsEditor({ rows, onChange }: { rows: TicketDraft[]; onChange: (
       <button type="button" className="button button-ghost" data-testid="button-add-ticket" onClick={() => onChange([...rows, blankTicket()])}>
         <Plus size={14} /> Add another ticket
       </button>
-      <div className="muted" style={{ fontSize: 11, marginTop: 8 }}>
-        Several tickets for one client stay one case, with one fee and one invoice.
-      </div>
     </div>
   );
 }
@@ -1181,119 +1205,174 @@ type PaymentEditData = {
   method: string;
   allocationType: string;
   receivedBy: string;
-  reference?: string;
-  note?: string;
+  reference: string;
+  note: string;
 };
 
-// Payments are corrected in place: wrong amount, date, method or who took the
-// money. The receipt number stays, and a recorded mistake can be removed.
-function PaymentsEditor({ payments, onSave, onDelete, onVoid, onRefund, testIdPrefix = '', showEmpty = true }: {
+type PaymentAction = 'new' | { kind: 'edit' | 'delete'; id: string } | null;
+type PaymentDraft = Omit<PaymentEditData, 'amount'> & { amount: string };
+
+function paymentDraft(payment?: Payment): PaymentDraft {
+  return {
+    amount: String(payment?.amount ?? ''),
+    date: payment ? isoDay(payment.date) : localToday(),
+    method: payment?.method || (payment ? '' : 'E-transfer'),
+    allocationType: payment?.allocationType || (payment ? 'General' : 'Installment'),
+    receivedBy: payment?.receivedBy ?? '',
+    reference: payment?.reference ?? '',
+    note: payment?.note ?? '',
+  };
+}
+
+function PaymentFields({ form, setForm, payment }: {
+  form: PaymentDraft;
+  setForm: (draft: PaymentDraft) => void;
+  payment?: Payment;
+}) {
+  const field = (key: keyof PaymentDraft, name: string, select = false) => ({
+    'data-testid': `${select ? 'select' : 'input'}-${payment ? 'edit-' : ''}payment-${name}${payment ? `-${payment.id}` : ''}`,
+    value: form[key],
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm({ ...form, [key]: e.target.value }),
+  });
+  const options = (values: string[], current: string) => (
+    [...new Set([...values, current])].map((value) => <option key={value} value={value}>{value || 'Select method'}</option>)
+  );
+  return <div className="form-grid payment-fields">
+    <label className="form-field"><span className="form-label">Amount (CAD)</span>
+      <input className="field" type="number" min="0.01" step="0.01" required {...field('amount', 'amount')} />
+    </label>
+    <label className="form-field"><span className="form-label">Date</span>
+      <input className="field" type="date" required {...field('date', 'date')} />
+    </label>
+    <label className="form-field"><span className="form-label">Method</span>
+      <select className="select" required {...field('method', 'method', true)}>
+        {options(['E-transfer', 'Cash', 'Card', 'Cheque', 'Money order', 'Wire', 'Other'], form.method)}
+      </select>
+    </label>
+    {!payment?.isRefund && <>
+      <label className="form-field"><span className="form-label">Allocation</span>
+        <select className="select" {...field('allocationType', 'allocation', true)}>
+          {options(['Installment', 'Retainer', 'Final Payment', 'Disbursement', 'General'], form.allocationType)}
+        </select>
+      </label>
+      <label className="form-field"><span className="form-label">Received by</span>
+        <input className="field" placeholder="Optional" {...field('receivedBy', 'received-by')} />
+      </label>
+      <label className="form-field"><span className="form-label">Reference</span>
+        <input className="field" placeholder="Optional" {...field('reference', 'reference')} />
+      </label>
+    </>}
+    <label className="form-field full"><span className="form-label">Note</span>
+      <input className="field" placeholder="Optional" {...field('note', 'note')} />
+    </label>
+  </div>;
+}
+
+function PaymentsEditor({ payments, action, setAction, pending, onSave, onDelete, onVoid, onRefund }: {
   payments: Payment[];
+  action: PaymentAction;
+  setAction: (action: PaymentAction) => void;
+  pending: boolean;
   onSave: (paymentId: string, data: PaymentEditData) => Promise<void>;
   onDelete: (paymentId: string) => Promise<void>;
-  onVoid?: (paymentId: string, amount: number) => void;
-  onRefund?: (paymentId: string, amount: number) => void;
-  testIdPrefix?: string;
-  showEmpty?: boolean;
+  onVoid: (paymentId: string, amount: number) => void;
+  onRefund: (paymentId: string, amount: number) => void;
 }) {
-  const [editingId, setEditingId] = useState('');
-  const [form, setForm] = useState({ amount: '', date: '', method: 'E-transfer', allocationType: 'Installment', receivedBy: '', reference: '', note: '' });
+  const [form, setForm] = useState(() => paymentDraft());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const start = (p: Payment) => {
-    setError('');
-    setEditingId(p.id);
-    setForm({
-      amount: String(p.amount ?? ''),
-      date: String(p.date ?? '').slice(0, 10),
-      method: p.method || 'E-transfer',
-      allocationType: p.allocationType || (p.isRefund ? 'Refund' : 'Installment'),
-      receivedBy: p.receivedBy || '',
-      reference: p.reference || '',
-      note: p.note || '',
-    });
-  };
-  const save = async (p: Payment) => {
-    if (!editingId || !form.amount || !form.date) return;
-    setBusy(true);
-    setError('');
-    try {
-      await onSave(editingId, {
-        amount: Number(form.amount),
-        date: form.date,
-        method: form.method,
-        allocationType: p.isRefund ? 'Refund' : form.allocationType,
-        receivedBy: form.receivedBy.trim(),
-        reference: form.reference.trim() || undefined,
-        note: form.note.trim() || undefined,
-      });
-      setEditingId('');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Payment could not be updated.');
-    } finally {
-      setBusy(false);
+  const rows = useMemo(() => [...payments].sort((a, b) =>
+    isoDay(b.date).localeCompare(isoDay(a.date)) || (b.createdAt ?? '').localeCompare(a.createdAt ?? '')
+  ), [payments]);
+  const active = action && action !== 'new' ? action : null;
+  useEffect(() => {
+    if (active && !rows.some((row) => row.id === active.id)) setAction(null);
+  }, [active, rows, setAction]);
+  const submit = async (p: Payment) => {
+    if (busy || pending || active?.id !== p.id) return;
+    if (active.kind === 'edit' && !p.isRefund) {
+      const refunded = rows.reduce((cents, row) => row.refundForId === p.id && !row.isVoided
+        ? cents + Math.round(row.amount * 100) : cents, 0);
+      if (Math.round(Number(form.amount) * 100) < refunded) {
+        setError(`This payment already has ${money(refunded / 100)} in refunds. Correct the refunds first.`);
+        return;
+      }
     }
-  };
-  const remove = async (p: Payment) => {
-    const kind = p.isRefund ? 'refund' : 'payment';
-    if (!window.confirm(`Delete the ${money(Number(p.amount))} ${kind}? This cannot be undone.`)) return;
     setBusy(true);
     setError('');
     try {
-      await onDelete(p.id);
-      if (editingId === p.id) setEditingId('');
+      if (active.kind === 'delete') {
+        await onDelete(p.id);
+      } else {
+        // Send cleared optional fields explicitly: omitted fields are kept by PATCH.
+        await onSave(p.id, {
+          ...form, amount: Number(form.amount), receivedBy: form.receivedBy.trim(),
+          reference: form.reference.trim(), note: form.note.trim(),
+        });
+      }
+      setAction(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Payment could not be deleted.');
+      setError(err instanceof Error ? err.message : 'The payment could not be changed.');
     } finally {
       setBusy(false);
     }
   };
   return (
-    <div data-testid={`${testIdPrefix}list-case-payments`}>
-      {payments.length ? payments.map((p) => {
-        const editing = editingId === p.id;
-        return (
-          <div key={p.id} data-testid={`${testIdPrefix}row-payment-${p.receiptNumber || p.id}`} style={{ borderTop: '1px solid hsl(var(--border))', padding: '7px 0', opacity: p.isVoided ? 0.6 : 1 }}>
-            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, fontSize: 12, flexWrap: 'wrap' }}>
-              <span style={{ minWidth: 0, flex: 1 }}>
-                <strong>{p.receiptNumber || (p.isRefund ? 'Refund' : 'Payment')}</strong>
-                <span className="muted"> · {p.method || 'Other'} · {dateLabel(p.date ? new Date(p.date).toISOString().slice(0, 10) : null)}{p.receivedBy ? ` · ${p.receivedBy}` : ''}{p.allocationType ? ` · ${p.allocationType}` : ''}</span>
-                {p.isRefund ? <span className="pill pill-refund" style={{ marginLeft: 6 }}>REFUND</span> : null}
-                {p.isVoided ? <span className="pill pill-void" style={{ marginLeft: 6 }}>VOID</span> : null}
-                {p.note ? <span className="muted"> · {p.note}</span> : null}
-              </span>
-              <span style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>{p.isRefund ? `−${money(Number(p.amount))}` : money(Number(p.amount))}</span>
-              <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
-                {!p.isVoided && !p.isRefund && onVoid && <button type="button" className="button button-ghost" style={{ minHeight: 24, padding: '0 8px', fontSize: 11 }} data-testid={`${testIdPrefix}button-void-payment-${p.id}`} title="Void this payment" disabled={busy} onClick={() => onVoid(p.id, Number(p.amount))}><X size={12} /> Void</button>}
-                {!p.isVoided && !p.isRefund && onRefund && <button type="button" className="button button-ghost" style={{ minHeight: 24, padding: '0 8px', fontSize: 11 }} data-testid={`${testIdPrefix}button-refund-payment-${p.id}`} title="Refund this payment" disabled={busy} onClick={() => onRefund(p.id, Number(p.amount))}><Receipt size={12} /> Refund</button>}
-                <button type="button" className="button button-ghost" style={{ minHeight: 24, padding: '0 8px', fontSize: 11 }} data-testid={`${testIdPrefix}button-edit-payment-${p.id}`} onClick={() => (editing ? setEditingId('') : start(p))}><PenLine size={12} /> {editing ? 'Close' : 'Edit'}</button>
-                <button type="button" className="button button-danger" style={{ minHeight: 24, padding: '0 8px' }} data-testid={`${testIdPrefix}button-delete-payment-${p.id}`} title="Delete this payment" disabled={busy} onClick={() => remove(p)}><Trash2 size={12} /></button>
-              </span>
+    <div className="payment-history" data-testid="list-case-payments">
+      <h3>Payment history {rows.length > 0 && <span className="pill">{rows.length}</span>}</h3>
+      {!rows.length && <p className="muted">No payments recorded yet.</p>}
+      <ul aria-label="Payment history">
+        {rows.map((p) => {
+          const selected = active?.id === p.id;
+          const deleting = selected && active.kind === 'delete';
+          const kind = p.isRefund ? 'refund' : 'payment';
+          const label = `${kind} ${p.receiptNumber || money(p.amount)} on ${dateLabel(p.date)}`;
+          return <li key={p.id} data-testid={`row-payment-${p.receiptNumber || p.id}`}>
+            <div className="payment-line">
+              <strong className={`payment-amount${p.isVoided ? ' is-void' : p.isRefund ? ' is-refund' : ''}`}>
+                {p.isRefund && '−'}{money(p.amount)}
+              </strong>
+              {p.isRefund && <span className="pill pill-refund">Refund</span>}
+              {p.isVoided && <span className="pill pill-void">Void</span>}
+              <time dateTime={isoDay(p.date)}>{dateLabel(p.date)}</time>
             </div>
-            {editing && (
-              <div className="mini-form" style={{ marginTop: 8 }}>
-                <div className="form-grid">
-                  <div className="form-field"><label className="form-label">Amount (CAD)</label><input className="field" type="number" min="0.01" step="0.01" data-testid={`${testIdPrefix}input-edit-payment-amount-${p.id}`} value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></div>
-                  <div className="form-field"><label className="form-label">Date</label><input className="field" type="date" data-testid={`${testIdPrefix}input-edit-payment-date-${p.id}`} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></div>
-                  <div className="form-field"><label className="form-label">Method</label><select className="select" data-testid={`${testIdPrefix}select-edit-payment-method-${p.id}`} value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })}><option>E-transfer</option><option>Cash</option><option>Card</option><option>Cheque</option><option>Money order</option><option>Wire</option><option>Other</option></select></div>
-                  {!p.isRefund && <div className="form-field"><label className="form-label">Allocation</label><select className="select" data-testid={`${testIdPrefix}select-edit-payment-allocation-${p.id}`} value={form.allocationType} onChange={(e) => setForm({ ...form, allocationType: e.target.value })}><option>Installment</option><option>Retainer</option><option>Final Payment</option><option>Disbursement</option><option>General</option></select></div>}
+            <div>{[p.method, !p.isRefund && p.allocationType, p.receiptNumber].filter(Boolean).join(' · ')}</div>
+            {(p.receivedBy || p.reference) && <div className="muted">
+              {[p.receivedBy && `Received by ${p.receivedBy}`, p.reference && `Ref: ${p.reference}`].filter(Boolean).join(' · ')}
+            </div>}
+            {p.note && <p className="muted">{p.note}</p>}
+            {selected ? <form className={deleting ? 'payment-confirm' : 'payment-form'} onSubmit={(event) => { event.preventDefault(); void submit(p); }}>
+              <fieldset className="case-inline-fields" disabled={busy || pending}>
+                {deleting ? <p role="alert">
+                  Delete this {money(p.amount)} {kind}? {!p.isRefund && 'Any linked refunds will also be deleted. '}This cannot be undone.
+                </p> : <PaymentFields form={form} setForm={setForm} payment={p} />}
+                {error && <p role="alert" className="payment-error" data-testid={`error-edit-payment-${p.id}`}>{error}</p>}
+                <div className="payment-actions">
+                  <button type="button" className="button button-ghost" onClick={() => setAction(null)}>Cancel</button>
+                  <button type="submit" className={`button ${deleting ? 'button-danger' : 'button-primary'}`}
+                    data-testid={deleting ? `button-confirm-delete-payment-${p.id}` : `button-save-payment-${p.id}`}>
+                    {busy ? <Loader2 className="animate-spin" size={13} /> : deleting ? <Trash2 size={13} /> : <Check size={13} />}
+                    {deleting ? 'Delete' : 'Save'} {kind}
+                  </button>
                 </div>
-                {!p.isRefund && <div className="form-grid" style={{ marginTop: 10 }}>
-                  <div className="form-field"><label className="form-label">Received by</label><input className="field" data-testid={`${testIdPrefix}input-edit-payment-received-by-${p.id}`} value={form.receivedBy} onChange={(e) => setForm({ ...form, receivedBy: e.target.value })} /></div>
-                  <div className="form-field"><label className="form-label">Reference</label><input className="field" data-testid={`${testIdPrefix}input-edit-payment-reference-${p.id}`} value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} placeholder="Cheque / transaction no." /></div>
-                </div>}
-                <input className="field" style={{ marginTop: 10 }} data-testid={`${testIdPrefix}input-edit-payment-note-${p.id}`} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder="Note" />
-                <div style={{ display: 'flex', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
-                  <button type="button" className="button button-primary" style={{ minHeight: 28, padding: '0 12px', fontSize: 11 }} data-testid={`${testIdPrefix}button-save-payment-${p.id}`} disabled={busy || !form.amount || !form.date} onClick={() => save(p)}>{busy ? <Loader2 className="animate-spin" size={13} /> : <Check size={13} />} Save payment</button>
-                  <button type="button" className="button button-ghost" style={{ minHeight: 28, padding: '0 12px', fontSize: 11 }} onClick={() => { setEditingId(''); setError(''); }}>Cancel</button>
-                </div>
-                {error && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }} data-testid={`${testIdPrefix}error-edit-payment-${p.id}`}>{error}</div>}
-              </div>
-            )}
-          </div>
-        );
-      }) : (showEmpty ? <div className="muted" style={{ fontSize: 12, padding: '6px 0' }}>No payment recorded on this file yet.</div> : null)}
-      {error && !editingId ? <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }}>{error}</div> : null}
+              </fieldset>
+            </form> : <div className="payment-actions">
+              <button type="button" className="button button-ghost" data-testid={`button-edit-payment-${p.id}`} aria-label={`Edit ${label}`}
+                disabled={!!action || pending || busy} onClick={() => { setError(''); setForm(paymentDraft(p)); setAction({ kind: 'edit', id: p.id }); }}>
+                <PenLine size={13} /> Edit
+              </button>
+              <button type="button" className="button button-danger" data-testid={`button-delete-payment-${p.id}`} aria-label={`Delete ${label}`}
+                disabled={!!action || pending || busy} onClick={() => { setError(''); setAction({ kind: 'delete', id: p.id }); }}>
+                <Trash2 size={13} /> Delete
+              </button>
+              {!p.isVoided && !p.isRefund && <>
+                <button type="button" className="payment-secondary" data-testid={`button-void-payment-${p.id}`} disabled={!!action || pending || busy} onClick={() => onVoid(p.id, p.amount)}>Void</button>
+                <button type="button" className="payment-secondary" data-testid={`button-refund-payment-${p.id}`} disabled={!!action || pending || busy} onClick={() => onRefund(p.id, p.amount)}>Refund</button>
+              </>}
+            </div>}
+          </li>;
+        })}
+      </ul>
     </div>
   );
 }
@@ -1308,24 +1387,20 @@ function NewCase() {
   const [paper, setPaper] = useState<PaperDraft[]>([]);
   const [firstCourtDate, setFirstCourtDate] = useState('');
   const [firstCourtTime, setFirstCourtTime] = useState('');
-  const [deadlineTouched, setDeadlineTouched] = useState(false);
   const [savingFiles, setSavingFiles] = useState('');
   const [saveWarning, setSaveWarning] = useState('');
   const [showClient, setShowClient] = useState(false);
   const [selectedClient, setSelectedClient] = useState('');
   const [createdClient, setCreatedClient] = useState<Client | null>(null);
   const [ticketRows, setTicketRows] = useState<TicketDraft[]>(() => [blankTicket()]);
-  const [form, setForm] = useState({ intakeDate: localToday(), offenceDate: '', officeCode: '', courtLocation: 'Ontario Court of Justice', status: 'Open', totalFee: '', nextFollowUpDate: '', firstNote: '', responseDeadline: '', filedDate: '', retainerSignedDate: '', citationIssuingAgency: '', officerName: '', officerBadgeNumber: '', offenceLocation: '', speedAlleged: '', speedLimit: '', speedUnit: 'km/h', courtFileNumber: '', courtRoomNumber: '', courtJurisdiction: '', hearingType: '', partType: '', retainerAmount: '', retainerPaidDate: '', setFine: '', victimSurcharge: '', disbursements: '', priority: 'Normal', assignedTo: '', tags: '', disclosureRequestedDate: '', disclosureReceivedDate: '' });
+  const [form, setForm] = useState({
+    intakeDate: localToday(), offenceDate: '', filedDate: '', nextFollowUpDate: '',
+    courtLocation: 'Ontario Court of Justice', courtFileNumber: '', courtRoomNumber: '',
+    status: 'Open', totalFee: '', retainerSignedDate: '', firstNote: '',
+  });
   const set = (key: keyof typeof form, value: string) => setForm((current) => ({ ...current, [key]: value }));
-  const num = (v: string) => (v === '' ? undefined : Number(v));
-  const txt = (v: string) => (v.trim() ? v.trim() : undefined);
-  // The notice gives 15 days from service to pick an option. Prefill the
-  // deadline from the offence date until someone types their own.
-  useEffect(() => {
-    if (!deadlineTouched && form.offenceDate) {
-      setForm((current) => ({ ...current, responseDeadline: addDays(form.offenceDate, 15) }));
-    }
-  }, [form.offenceDate, deadlineTouched]);
+  const txt = (v: string) => v.trim() || undefined;
+  const canCreate = selectedClient && form.intakeDate && form.offenceDate && form.totalFee && Number(form.totalFee) >= 0;
 
   // The case must exist before documents can hang off it, so the intake saves
   // the record first and then sends the bundle onto it, every page in turn.
@@ -1351,25 +1426,153 @@ function NewCase() {
     }
     setSavingFiles('');
   };
-  const submit = () => { if (!selectedClient || !form.offenceDate || !form.totalFee) return; const tickets = ticketPayload(ticketRows); const firstTicket = tickets[0]; create.mutate({ data: { clientId: selectedClient, intakeDate: form.intakeDate, offenceDate: form.offenceDate, status: form.status, totalFee: Number(form.totalFee), tickets, ticketNumber: firstTicket?.ticketNumber ?? undefined, statuteCode: firstTicket?.statuteCode ?? undefined, offenceDescription: firstTicket?.offenceDescription ?? undefined, officeCode: txt(form.officeCode), courtLocation: txt(form.courtLocation), nextFollowUpDate: form.nextFollowUpDate || undefined, firstNote: txt(form.firstNote), responseDeadline: form.responseDeadline || undefined, filedDate: form.filedDate || undefined, retainerSignedDate: form.retainerSignedDate || undefined, citationIssuingAgency: txt(form.citationIssuingAgency), officerName: txt(form.officerName), officerBadgeNumber: txt(form.officerBadgeNumber), offenceLocation: txt(form.offenceLocation), speedAlleged: num(form.speedAlleged), speedLimit: num(form.speedLimit), speedUnit: (form.speedUnit as 'km/h' | 'mph' | undefined) || undefined, courtFileNumber: txt(form.courtFileNumber), courtRoomNumber: txt(form.courtRoomNumber), courtJurisdiction: txt(form.courtJurisdiction), hearingType: txt(form.hearingType), partType: txt(form.partType), retainerAmount: num(form.retainerAmount), retainerPaidDate: form.retainerPaidDate || undefined, setFine: num(form.setFine), victimSurcharge: num(form.victimSurcharge), disbursements: num(form.disbursements), priority: (form.priority as 'Low' | 'Normal' | 'High' | 'Urgent' | undefined) || undefined, assignedTo: txt(form.assignedTo), tags: form.tags ? form.tags.split(',').map((t) => t.trim()).filter(Boolean) : undefined, disclosureRequestedDate: form.disclosureRequestedDate || undefined, disclosureReceivedDate: form.disclosureReceivedDate || undefined } }, { onSuccess: async (item) => { queryClient.invalidateQueries({ queryKey: getListCasesQueryKey() }); queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() }); await saveIntakeFiles(item.id); queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(item.id) }); setLocation(`/cases/${item.id}`); } }); };
+  const submit = () => {
+    if (!canCreate) return;
+    create.mutate({ data: {
+      clientId: selectedClient, intakeDate: form.intakeDate, offenceDate: form.offenceDate,
+      tickets: ticketPayload(ticketRows), status: form.status, totalFee: Number(form.totalFee),
+      courtLocation: txt(form.courtLocation), courtFileNumber: txt(form.courtFileNumber),
+      courtRoomNumber: txt(form.courtRoomNumber), nextFollowUpDate: txt(form.nextFollowUpDate),
+      filedDate: txt(form.filedDate), retainerSignedDate: txt(form.retainerSignedDate), firstNote: txt(form.firstNote),
+      // Keep the existing automatic response date without adding an intake field.
+      responseDeadline: addDays(form.offenceDate, 15) || undefined,
+    } }, { onSuccess: async (item) => {
+      queryClient.invalidateQueries({ queryKey: getListCasesQueryKey() });
+      queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() });
+      await saveIntakeFiles(item.id);
+      queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(item.id) });
+      setLocation(`/cases/${item.id}`);
+    } });
+  };
   if (clients.isLoading) return <><PageHeader eyebrow="Operations / Intake" title="New case" /><LoadingState rows={5} /></>;
   return <><PageHeader eyebrow="Operations / Intake" title="Open a new matter" copy="Start with the client, then capture only what the docket needs to move." action={<Link href="/cases" className="button button-ghost" data-testid="link-cancel-intake"><ArrowLeft size={15} /> Cancel</Link>} />
     {(!clients.data?.data?.length && !createdClient) || showClient ? <div style={{ marginBottom: 18 }}><ClientForm onCreated={(client) => { setCreatedClient(client); setSelectedClient(client.id); setShowClient(false); }} /></div> : null}
-    <section className="card detail-card"><div className="section-title">Case intake</div><div className="section-kicker">Client, ticket, court date and the paperwork. Everything else can wait.</div><div className="form-grid" style={{ marginTop: 20 }}><div className="form-field full"><label className="form-label">Client</label><div style={{ display: 'flex', gap: 8 }}><select className="select" data-testid="select-intake-client" value={selectedClient} onChange={(e) => setSelectedClient(e.target.value)}><option value="">Select a client</option>{(clients.data?.data || []).map((client) => <option value={client.id} key={client.id}>{client.fullName}</option>)}</select>{!showClient && <button className="button button-ghost" data-testid="button-add-intake-client" onClick={() => setShowClient(true)}><Plus size={15} /> New client</button>}</div></div><div className="form-field"><label className="form-label">Intake date</label><input className="field" type="date" data-testid="input-intake-date" value={form.intakeDate} onChange={(e) => set('intakeDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Offence date</label><input className="field" type="date" data-testid="input-offence-date" value={form.offenceDate} onChange={(e) => set('offenceDate', e.target.value)} /></div><div className="form-field full"><label className="form-label">Tickets <span className="muted">(one row per notice)</span></label><TicketRowsEditor rows={ticketRows} onChange={setTicketRows} /></div><div className="form-field full"><InlineCaseConflictWarning ticketNumber={ticketRows[0]?.ticketNumber || ''} statuteCode={ticketRows[0]?.statuteCode || ''} clientId={selectedClient || undefined} /></div><div className="form-field full"><InlineIncidentWarning offenceDate={form.offenceDate} ticketNumber={ticketRows[0]?.ticketNumber || ''} officerName={form.officerName} officerBadgeNumber={form.officerBadgeNumber} offenceLocation={form.offenceLocation} clientId={selectedClient || undefined} /></div><div className="form-field"><label className="form-label">Response deadline <span className="muted">(15 days)</span></label><input className="field" type="date" data-testid="input-response-deadline" value={form.responseDeadline} onChange={(e) => { setDeadlineTouched(true); set('responseDeadline', e.target.value); }} /></div><div className="form-field"><label className="form-label">Court location</label><input className="field" data-testid="input-court-location" value={form.courtLocation} onChange={(e) => set('courtLocation', e.target.value)} /></div><div className="form-field"><label className="form-label">Status</label><select className="select" data-testid="select-intake-status" value={form.status} onChange={(e) => set('status', e.target.value)}>{statuses.map((item) => <option key={item}>{item}</option>)}</select></div><div className="form-field"><label className="form-label">Filed date <span className="muted">(when filed in court)</span></label><input className="field" type="date" data-testid="input-filed-date" value={form.filedDate} onChange={(e) => set('filedDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Retainer signed <span className="muted">(date client signed)</span></label><input className="field" type="date" data-testid="input-retainer-signed" value={form.retainerSignedDate} onChange={(e) => set('retainerSignedDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Total fee (CAD)</label><input className="field" type="number" min="0" data-testid="input-total-fee" value={form.totalFee} onChange={(e) => set('totalFee', e.target.value)} placeholder="1250" /></div><div className="form-field"><label className="form-label">Next follow-up</label><input className="field" type="date" data-testid="input-next-followup" value={form.nextFollowUpDate} onChange={(e) => set('nextFollowUpDate', e.target.value)} /></div><div className="form-field"><label className="form-label">First court date <span className="muted">(optional)</span></label><input className="field" type="date" data-testid="input-first-court-date" value={firstCourtDate} onChange={(e) => setFirstCourtDate(e.target.value)} /></div><div className="form-field"><label className="form-label">First court time</label><input className="field" type="time" data-testid="input-first-court-time" value={firstCourtTime} onChange={(e) => setFirstCourtTime(e.target.value)} /></div><div className="form-field full"><label className="form-label">First note <span className="muted">(optional)</span></label><textarea className="textarea" data-testid="input-first-note" value={form.firstNote} onChange={(e) => set('firstNote', e.target.value)} placeholder="What should you remember when you return to this file?" /></div></div><div className="intake-step"><span className="intake-step-num"><Camera size={11} /></span><div><div className="intake-step-title">Paperwork</div><div className="intake-step-sub">Everything goes in once — the notice, the licence, the ID, whatever else was handed over. They attach to the file the moment it opens.</div></div></div><PaperworkPicker files={paper} busy={!!savingFiles} setFiles={setPaper} /><div className="attach-note">Officer details are printed on the ticket — they travel with the photo, so there is nothing to type.</div><details className="intake-extra" data-testid="details-intake-extended"><summary>Add ticket, officer, court &amp; fee details (optional)</summary><div className="form-grid" style={{ marginTop: 14 }}><div className="form-field full"><div className="form-label" style={{ textTransform: 'uppercase', letterSpacing: '.07em', fontSize: 10 }}>Ticket &amp; officer</div></div><div className="form-field"><label className="form-label">Issuing agency</label><input className="field" data-testid="input-citation-agency" value={form.citationIssuingAgency} onChange={(e) => set('citationIssuingAgency', e.target.value)} placeholder="Peel Regional Police" /></div><div className="form-field"><label className="form-label">Officer name</label><input className="field" data-testid="input-officer-name" value={form.officerName} onChange={(e) => set('officerName', e.target.value)} placeholder="Const. J. Whitfield" /></div><div className="form-field"><label className="form-label">Badge number</label><input className="field" data-testid="input-officer-badge" value={form.officerBadgeNumber} onChange={(e) => set('officerBadgeNumber', e.target.value)} /></div><div className="form-field"><label className="form-label">Offence location</label><input className="field" data-testid="input-offence-location" value={form.offenceLocation} onChange={(e) => set('offenceLocation', e.target.value)} placeholder="Hwy 410 @ Courtneypark" /></div><div className="form-field full"><div className="form-label" style={{ textTransform: 'uppercase', letterSpacing: '.07em', fontSize: 10, marginTop: 6 }}>Court</div></div><div className="form-field"><label className="form-label">Court file no.</label><input className="field" data-testid="input-court-file" value={form.courtFileNumber} onChange={(e) => set('courtFileNumber', e.target.value)} placeholder="CF-26-009871" /></div><div className="form-field"><label className="form-label">Room</label><input className="field" data-testid="input-court-room" value={form.courtRoomNumber} onChange={(e) => set('courtRoomNumber', e.target.value)} /></div><div className="form-field"><label className="form-label">Jurisdiction</label><input className="field" data-testid="input-court-jurisdiction" value={form.courtJurisdiction} onChange={(e) => set('courtJurisdiction', e.target.value)} placeholder="Brampton" /></div><div className="form-field"><label className="form-label">Hearing type</label><input className="field" data-testid="input-hearing-type" value={form.hearingType} onChange={(e) => set('hearingType', e.target.value)} placeholder="Trial" /></div><div className="form-field"><label className="form-label">Part type</label><input className="field" data-testid="input-part-type" value={form.partType} onChange={(e) => set('partType', e.target.value)} placeholder="Part I" /></div><div className="form-field full"><div className="form-label" style={{ textTransform: 'uppercase', letterSpacing: '.07em', fontSize: 10, marginTop: 6 }}>Fees, retainer &amp; workflow</div></div><div className="form-field"><label className="form-label">Retainer amount</label><input className="field" type="number" data-testid="input-retainer-amount" value={form.retainerAmount} onChange={(e) => set('retainerAmount', e.target.value)} /></div><div className="form-field"><label className="form-label">Retainer paid date</label><input className="field" type="date" data-testid="input-retainer-paid" value={form.retainerPaidDate} onChange={(e) => set('retainerPaidDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Set fine</label><input className="field" type="number" data-testid="input-set-fine" value={form.setFine} onChange={(e) => set('setFine', e.target.value)} /></div><div className="form-field"><label className="form-label">Victim surcharge</label><input className="field" type="number" data-testid="input-victim-surcharge" value={form.victimSurcharge} onChange={(e) => set('victimSurcharge', e.target.value)} /></div><div className="form-field"><label className="form-label">Disbursements</label><input className="field" type="number" data-testid="input-disbursements" value={form.disbursements} onChange={(e) => set('disbursements', e.target.value)} /></div><div className="form-field"><label className="form-label">Priority</label><select className="select" data-testid="select-priority" value={form.priority} onChange={(e) => set('priority', e.target.value)}>{['Low', 'Normal', 'High', 'Urgent'].map((p) => <option key={p}>{p}</option>)}</select></div><div className="form-field"><label className="form-label">Assigned to</label><input className="field" data-testid="input-assigned-to" value={form.assignedTo} onChange={(e) => set('assignedTo', e.target.value)} /></div><div className="form-field"><label className="form-label">Tags <span className="muted">(comma separated)</span></label><input className="field" data-testid="input-tags" value={form.tags} onChange={(e) => set('tags', e.target.value)} placeholder="speeding, trial" /></div><div className="form-field"><label className="form-label">Disclosure requested</label><input className="field" type="date" data-testid="input-disclosure-requested" value={form.disclosureRequestedDate} onChange={(e) => set('disclosureRequestedDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Disclosure received</label><input className="field" type="date" data-testid="input-disclosure-received" value={form.disclosureReceivedDate} onChange={(e) => set('disclosureReceivedDate', e.target.value)} /></div></div></details>{saveWarning && <div className="intake-warn">{saveWarning}</div>}{create.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 12, marginTop: 15 }}>Case could not be created. Check the required fields and try again.</div>}<div className="form-actions"><span className="intake-progress">{savingFiles}</span><Link href="/cases" className="button button-ghost" data-testid="button-cancel-case">Cancel</Link><button className="button button-accent" data-testid="button-create-case" disabled={create.isPending || !!savingFiles || !selectedClient || !form.offenceDate || !form.totalFee} onClick={submit}>{create.isPending ? <Loader2 className="animate-spin" size={15} /> : <FilePlus2 size={15} />} Open case</button></div></section>
+    <section className="card detail-card"><div className="section-title">Case intake</div><div className="section-kicker">Client, ticket, court date and the paperwork. Everything else can wait.</div><div className="form-grid" style={{ marginTop: 20 }}><div className="form-field full"><label className="form-label">Client</label><div style={{ display: 'flex', gap: 8 }}><select className="select" data-testid="select-intake-client" value={selectedClient} onChange={(e) => setSelectedClient(e.target.value)}><option value="">Select a client</option>{(clients.data?.data || []).map((client) => <option value={client.id} key={client.id}>{client.fullName}</option>)}</select>{!showClient && <button className="button button-ghost" data-testid="button-add-intake-client" onClick={() => setShowClient(true)}><Plus size={15} /> New client</button>}</div></div><div className="form-field"><label className="form-label">Intake date</label><input className="field" type="date" data-testid="input-intake-date" value={form.intakeDate} onChange={(e) => set('intakeDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Offence date</label><input className="field" type="date" data-testid="input-offence-date" value={form.offenceDate} onChange={(e) => set('offenceDate', e.target.value)} /></div><div className="form-field full"><label className="form-label">Tickets <span className="muted">(one row per notice)</span></label><TicketRowsEditor rows={ticketRows} onChange={setTicketRows} /></div><div className="form-field full"><InlineCaseConflictWarning ticketNumber={ticketRows[0]?.ticketNumber || ''} statuteCode={ticketRows[0]?.statuteCode || ''} clientId={selectedClient || undefined} /></div><div className="form-field full"><InlineIncidentWarning offenceDate={form.offenceDate} ticketNumber={ticketRows[0]?.ticketNumber || ''} clientId={selectedClient || undefined} /></div>
+      <div className="form-field"><label className="form-label">Court location</label><input className="field" data-testid="input-court-location" value={form.courtLocation} onChange={(e) => set('courtLocation', e.target.value)} /></div><div className="form-field"><label className="form-label">Status</label><select className="select" data-testid="select-intake-status" value={form.status} onChange={(e) => set('status', e.target.value)}>{statuses.map((item) => <option key={item}>{item}</option>)}</select></div><div className="form-field"><label className="form-label">Filed date <span className="muted">(when filed in court)</span></label><input className="field" type="date" data-testid="input-filed-date" value={form.filedDate} onChange={(e) => set('filedDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Retainer signed <span className="muted">(date client signed)</span></label><input className="field" type="date" data-testid="input-retainer-signed" value={form.retainerSignedDate} onChange={(e) => set('retainerSignedDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Total fee (CAD)</label><input className="field" type="number" min="0" data-testid="input-total-fee" value={form.totalFee} onChange={(e) => set('totalFee', e.target.value)} placeholder="1250" /></div><div className="form-field"><label className="form-label">Next follow-up</label><input className="field" type="date" data-testid="input-next-followup" value={form.nextFollowUpDate} onChange={(e) => set('nextFollowUpDate', e.target.value)} /></div>
+      <div className="form-field"><label className="form-label">Court file no.</label><input className="field" data-testid="input-court-file" value={form.courtFileNumber} onChange={(e) => set('courtFileNumber', e.target.value)} /></div>
+      <div className="form-field"><label className="form-label">Court room</label><input className="field" data-testid="input-court-room" value={form.courtRoomNumber} onChange={(e) => set('courtRoomNumber', e.target.value)} /></div>
+      <div className="form-field"><label className="form-label">First court date <span className="muted">(optional)</span></label><input className="field" type="date" data-testid="input-first-court-date" value={firstCourtDate} onChange={(e) => setFirstCourtDate(e.target.value)} /></div><div className="form-field"><label className="form-label" htmlFor="input-first-court-time">First court time</label><CourtTimeSelect id="input-first-court-time" value={firstCourtTime} onChange={setFirstCourtTime} /></div><div className="form-field full"><label className="form-label">First note <span className="muted">(optional)</span></label><textarea className="textarea" data-testid="input-first-note" value={form.firstNote} onChange={(e) => set('firstNote', e.target.value)} placeholder="What should you remember when you return to this file?" /></div></div><div className="intake-step"><span className="intake-step-num"><Camera size={11} /></span><div><div className="intake-step-title">Paperwork</div></div></div>
+    <PaperworkPicker files={paper} busy={!!savingFiles} setFiles={setPaper} />
+    {saveWarning && <div className="intake-warn">{saveWarning}</div>}{create.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 12, marginTop: 15 }}>Case could not be created. Check the required fields and try again.</div>}<div className="form-actions"><span className="intake-progress">{savingFiles}</span><Link href="/cases" className="button button-ghost" data-testid="button-cancel-case">Cancel</Link><button className="button button-accent" data-testid="button-create-case" disabled={create.isPending || !!savingFiles || !canCreate} onClick={submit}>{create.isPending ? <Loader2 className="animate-spin" size={15} /> : <FilePlus2 size={15} />} Open case</button></div></section>
+  </>;
+}
+
+const caseSections = {
+  overview: { label: 'Matter', icon: BriefcaseBusiness },
+  tickets: { label: 'Tickets', icon: Ticket },
+  'court-dates': { label: 'Court dates', icon: CalendarDays },
+  documents: { label: 'Documents', icon: FolderOpen },
+  signatures: { label: 'Retainer', icon: PenLine },
+  payments: { label: 'Payments', icon: Wallet },
+  notes: { label: 'Notes', icon: NotebookPen },
+  portal: { label: 'Portal', icon: Link2 },
+};
+
+function CaseHeading({ section, children }: { section: keyof typeof caseSections; children?: React.ReactNode }) {
+  const { icon: Icon, label } = caseSections[section];
+  return <h2 className="section-title case-heading">
+    <span className="case-symbol" data-section={section}><Icon size={17} aria-hidden="true" /></span>
+    {children ?? label}
+  </h2>;
+}
+
+const sectionFields = {
+  tickets: [],
+  matter: [
+    ['intakeDate', 'Intake date', 'date'], ['offenceDate', 'Offence date', 'date'],
+    ['filedDate', 'Filed date', 'date'], ['nextFollowUpDate', 'Next follow-up', 'date'],
+    ['courtLocation', 'Court location', 'text'], ['courtRoomNumber', 'Court room', 'text'],
+    ['courtFileNumber', 'Court file no.', 'text'], ['officeCode', 'Office code', 'text'],
+  ],
+  payment: [['totalFee', 'Total fee (CAD)', 'number']],
+  retainer: [['retainerSignedDate', 'Retainer signed', 'date']],
+} as const;
+
+function CaseSectionEditor({ section, title, item, saveSection, busy, children }: {
+  section: keyof typeof sectionFields;
+  title: string;
+  item: CaseDetail;
+  saveSection: (data: CaseUpdate, close: () => void, onError: (err: unknown) => void) => void;
+  busy: boolean;
+  children?: React.ReactNode;
+}) {
+  const [draft, setDraft] = useState<Record<string, string> | null>(null);
+  const [rows, setRows] = useState<TicketDraft[]>([]);
+  const [error, setError] = useState('');
+  const fields = sectionFields[section];
+  const start = () => {
+    setError('');
+    if (section === 'tickets') setRows(ticketDraftsFrom(item));
+    setDraft({});
+  };
+  const save = () => {
+    if (!draft || busy) return;
+    const patch: CaseUpdate = {};
+    if (section === 'tickets') patch.tickets = ticketPayload(rows);
+    // A status change can stamp a date while this section is open. Only patch touched inputs.
+    for (const [key] of fields) {
+      if (draft[key] === undefined) continue;
+      const value = draft[key].trim();
+      if (key === 'totalFee') patch.totalFee = Number(value);
+      else if (key === 'intakeDate' || key === 'offenceDate') patch[key] = value;
+      else patch[key] = value || null;
+    }
+    if (!Object.keys(patch).length) return setDraft(null);
+    setError('');
+    saveSection(patch, () => setDraft(null), (err) => setError(apiErrorText(err, 'Could not save changes. Please try again.')));
+  };
+  return <>
+    {(children || !draft) && <div className="section-head">
+      {section === 'matter' || section === 'tickets'
+        ? <CaseHeading section={section === 'matter' ? 'overview' : 'tickets'}>{title}</CaseHeading>
+        : <div className="form-label">{title}</div>}
+      {!draft && <button type="button" className="button button-ghost case-inline-edit" aria-label={section === 'retainer' ? 'Edit retainer signed date' : `Edit ${title}`} data-testid={`button-edit-${section}`} disabled={busy} onClick={start}>
+        <PenLine size={13} /> Edit
+      </button>}
+    </div>}
+    {draft ? <form onSubmit={(e) => { e.preventDefault(); save(); }} data-testid={`form-edit-${section}`}>
+      <fieldset disabled={busy} className="case-inline-fields">
+        {section === 'tickets' ? <TicketRowsEditor rows={rows} onChange={setRows} /> : (
+          <div className={fields.length === 1 ? '' : 'form-grid'}>
+            {fields.map(([key, label, type]) => (
+              <div className="form-field" key={key}>
+                <label className="form-label" htmlFor={`edit-${key}`}>{label}</label>
+                <input className="field" id={`edit-${key}`} data-testid={`input-edit-${key}`} type={type}
+                  min={type === 'number' ? 0 : undefined} step={type === 'number' ? '0.01' : undefined}
+                  required={key === 'intakeDate' || key === 'offenceDate' || key === 'totalFee'}
+                  value={draft[key] ?? (type === 'date' ? isoDay(item[key]) : String(item[key] ?? ''))}
+                  onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />
+                {key === 'retainerSignedDate' && <button type="button" className="button button-ghost" data-testid="button-mark-retainer-signed" onClick={() => setDraft({ ...draft, [key]: localToday() })}>Today</button>}
+              </div>
+            ))}
+          </div>
+        )}
+        {error && <div role="alert" className="intake-warn">{error}</div>}
+        <div className="form-actions">
+          <button type="button" className="button button-ghost" data-testid={`button-cancel-${section}`} onClick={() => setDraft(null)}>Cancel</button>
+          <button type="submit" className="button button-accent" data-testid={`button-save-${section}`}><Check size={14} /> Save</button>
+        </div>
+      </fieldset>
+    </form> : children}
   </>;
 }
 
 function CaseDetailPage() {
   const { id = '' } = useParams<{ id: string }>();
+  return <CaseFile key={id} id={id} />;
+}
+
+function CaseFile({ id }: { id: string }) {
   const [, setLocation] = useLocation();
   const { status: authStatus } = useAuthState();
-  const detail = useGetCase(id, { query: { queryKey: getGetCaseQueryKey(id), staleTime: 10000 } });
+  const detail = useGetCase(id, { query: { queryKey: getGetCaseQueryKey(id), refetchOnMount: 'always' } });
   const update = useUpdateCase();
   const remove = useDeleteCase();
   const payment = useCreatePayment();
   const note = useCreateNote();
-  const [editing, setEditing] = useState(false);
-  const [paymentForm, setPaymentForm] = useState({ amount: '', date: localToday(), method: 'E-transfer', note: '', reference: '', allocationType: 'Installment', receivedBy: '' });
+  const [paymentForm, setPaymentForm] = useState(() => paymentDraft());
+  const [paymentAction, setPaymentAction] = useState<PaymentAction>(null);
+  const showPaymentForm = paymentAction === 'new';
   // What the desk has to hand over after a payment: the receipt, and the
   // invoice the payment opened or settled — both shareable without a detour.
   const [lastPayment, setLastPayment] = useState<{
@@ -1381,33 +1584,29 @@ function CaseDetailPage() {
   } | null>(null);
   const [noteText, setNoteText] = useState('');
   const [noteVisible, setNoteVisible] = useState(false);
-  const [form, setForm] = useState<Record<string, string>>({});
-  const [ticketRows, setTicketRows] = useState<TicketDraft[]>(() => [blankTicket()]);
   const item = detail.data;
-  const startEdit = () => { if (!item) return; setForm({ intakeDate: item.intakeDate?.slice(0, 10) || '', offenceDate: item.offenceDate?.slice(0, 10) || '', ticketNumber: item.ticketNumber || '', statuteCode: item.statuteCode || '', offenceDescription: item.offenceDescription || '', officeCode: item.officeCode || '', courtLocation: item.courtLocation || '', status: item.status || 'Open', totalFee: String(item.totalFee), nextFollowUpDate: item.nextFollowUpDate?.slice(0, 10) || '', responseDeadline: item.responseDeadline?.slice(0, 10) || '', filedDate: item.filedDate?.slice(0, 10) || '', retainerSignedDate: item.retainerSignedDate?.slice(0, 10) || '', citationIssuingAgency: item.citationIssuingAgency || '', officerName: item.officerName || '', officerBadgeNumber: item.officerBadgeNumber || '', offenceLocation: item.offenceLocation || '', speedAlleged: String(item.speedAlleged ?? ''), speedLimit: String(item.speedLimit ?? ''), speedUnit: item.speedUnit || 'km/h', courtFileNumber: item.courtFileNumber || '', courtRoomNumber: item.courtRoomNumber || '', courtJurisdiction: item.courtJurisdiction || '', hearingType: item.hearingType || '', partType: item.partType || '', retainerAmount: String(item.retainerAmount ?? ''), retainerPaidDate: item.retainerPaidDate?.slice(0, 10) || '', setFine: String(item.setFine ?? ''), victimSurcharge: String(item.victimSurcharge ?? ''), disbursements: String(item.disbursements ?? ''), outcome: item.outcome || '', reducedCharge: item.reducedCharge || '', courtFineAmount: String(item.courtFineAmount ?? ''), demeritPoints: String(item.demeritPoints ?? ''), licenceSuspended: item.licenceSuspended == null ? '' : String(item.licenceSuspended), suspensionDays: String(item.suspensionDays ?? ''), closedDate: item.closedDate?.slice(0, 10) || '', priority: item.priority || 'Normal', assignedTo: item.assignedTo || '', tags: (item.tags || []).join(', '), disclosureRequestedDate: item.disclosureRequestedDate?.slice(0, 10) || '', disclosureReceivedDate: item.disclosureReceivedDate?.slice(0, 10) || '' }); setTicketRows(ticketDraftsFrom(item)); setEditing(true); };
-  const editNum = (v?: string) => (v === undefined || v === '' ? null : Number(v));
-  const editTxt = (v?: string) => (v === undefined || v.trim() === '' ? null : v.trim());
-  const editDay = (v?: string) => (v === undefined || v === '' ? null : v);
-  const saveEdit = () => { if (!item || !form.intakeDate || !form.offenceDate || !form.totalFee) return; const tickets = ticketPayload(ticketRows); const firstTicket = tickets[0]; update.mutate({ id, data: { intakeDate: form.intakeDate, offenceDate: form.offenceDate, tickets, ticketNumber: firstTicket?.ticketNumber ?? undefined, statuteCode: firstTicket?.statuteCode ?? undefined, offenceDescription: firstTicket?.offenceDescription ?? undefined, officeCode: editTxt(form.officeCode), courtLocation: editTxt(form.courtLocation), status: form.status, totalFee: Number(form.totalFee), nextFollowUpDate: form.nextFollowUpDate || null, responseDeadline: editDay(form.responseDeadline), filedDate: editDay(form.filedDate), retainerSignedDate: editDay(form.retainerSignedDate), citationIssuingAgency: editTxt(form.citationIssuingAgency), officerName: editTxt(form.officerName), officerBadgeNumber: editTxt(form.officerBadgeNumber), offenceLocation: editTxt(form.offenceLocation), speedAlleged: editNum(form.speedAlleged), speedLimit: editNum(form.speedLimit), speedUnit: editTxt(form.speedUnit), courtFileNumber: editTxt(form.courtFileNumber), courtRoomNumber: editTxt(form.courtRoomNumber), courtJurisdiction: editTxt(form.courtJurisdiction), hearingType: editTxt(form.hearingType), partType: editTxt(form.partType), retainerAmount: editNum(form.retainerAmount), retainerPaidDate: editDay(form.retainerPaidDate), setFine: editNum(form.setFine), victimSurcharge: editNum(form.victimSurcharge), disbursements: form.disbursements === '' ? undefined : Number(form.disbursements), outcome: editTxt(form.outcome), reducedCharge: editTxt(form.reducedCharge), courtFineAmount: editNum(form.courtFineAmount), demeritPoints: editNum(form.demeritPoints), licenceSuspended: form.licenceSuspended === '' ? null : form.licenceSuspended === 'true', suspensionDays: editNum(form.suspensionDays), closedDate: editDay(form.closedDate), priority: editTxt(form.priority), assignedTo: editTxt(form.assignedTo), tags: form.tags ? form.tags.split(',').map((t) => t.trim()).filter(Boolean) : null, disclosureRequestedDate: editDay(form.disclosureRequestedDate), disclosureReceivedDate: editDay(form.disclosureReceivedDate) } }, { onSuccess: (updated) => { queryClient.setQueryData(getGetCaseQueryKey(id), (old) => old ? { ...old, ...updated } : updated);
-        // The PATCH response is the flat case only; the audit note it just wrote
-        // (and any court mirror) live in the detail payload, so refetch it.
-        queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(id) });
-        queryClient.invalidateQueries({ queryKey: getListCasesQueryKey() });
-        queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() });
-        setEditing(false);
-      } }); };
-  const changeStatus = (next: string) => {
-    if (!item || !next || next === item.status) return;
-    update.mutate({ id, data: { status: next } }, { onSuccess: (updated) => {
+  const saveSection = (data: CaseUpdate, close?: () => void, onError?: (err: unknown) => void) => {
+    update.mutate({ id, data }, { onError, onSuccess: (updated) => {
+      close?.();
       queryClient.setQueryData(getGetCaseQueryKey(id), (old) => old ? { ...old, ...updated } : updated);
       queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(id) });
       queryClient.invalidateQueries({ queryKey: getListCasesQueryKey() });
       queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() });
     } });
   };
+  const changeStatus = (next: string) => {
+    if (next && next !== item?.status) saveSection({ status: next });
+  };
+  const refreshPaymentViews = () => {
+    for (const queryKey of [
+      getListCasesQueryKey(), getGetDashboardQueryKey(), getListInvoicesQueryKey(), getGetReportsSummaryQueryKey(),
+      getGetReportCollectionsQueryKey().slice(0, 1), getGetReportsAnalyticsQueryKey().slice(0, 1),
+    ]) queryClient.invalidateQueries({ queryKey });
+    if (item) queryClient.invalidateQueries({ queryKey: getGetClientQueryKey(item.clientId) });
+  };
   const addPayment = () => {
     const receivedBy = paymentForm.receivedBy.trim();
-    if (!paymentForm.amount) return;
+    if (payment.isPending || !paymentForm.amount || !paymentForm.date) return;
     const amount = Number(paymentForm.amount);
     const total = item?.totalOwed ?? amount;
     // Without a signed retainer the file has no receivable yet, so the first
@@ -1416,11 +1615,8 @@ function CaseDetailPage() {
     setLastPayment(null);
     payment.mutate({ id, data: { amount, date: paymentForm.date, method: paymentForm.method, note: paymentForm.note || undefined, reference: paymentForm.reference.trim() || undefined, allocationType: paymentForm.allocationType as 'Retainer' | 'Installment' | 'Final Payment' | 'Disbursement' | 'General', receivedBy: receivedBy || undefined } }, {
       onSuccess: (recorded) => {
+        refreshPaymentViews();
         queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(id) });
-        queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() });
-        queryClient.invalidateQueries({ queryKey: getGetReportsSummaryQueryKey() });
-        queryClient.invalidateQueries({ queryKey: getGetReportCollectionsQueryKey() });
-        queryClient.invalidateQueries({ queryKey: getListInvoicesQueryKey() });
         const invoiceStatus = recorded.invoiceStatus ?? 'sent';
         setLastPayment({
           receipt: recorded.receiptNumber ?? '',
@@ -1432,7 +1628,7 @@ function CaseDetailPage() {
             : null,
         });
         setPaymentForm((current) => ({ ...current, amount: '', note: '', reference: '' }));
-        setShowPaymentForm(false);
+        setPaymentAction(null);
       },
     });
   };
@@ -1441,9 +1637,15 @@ function CaseDetailPage() {
   const noteDelete = useDeleteCaseNote();
   const voidPayment = useVoidCasePayment();
   const refundPayment = useRefundCasePayment();
-  const afterPaymentChange = (updated: CaseDetail) => { queryClient.setQueryData(getGetCaseQueryKey(id), updated); queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() }); queryClient.invalidateQueries({ queryKey: getGetReportsSummaryQueryKey() }); queryClient.invalidateQueries({ queryKey: getListCasesQueryKey() }); };
-  // Editing or deleting a payment re-reads the case detail so the money band,
-  // invoice status and reports all settle to the corrected ledger.
+  const paymentPending = payment.isPending || voidPayment.isPending || refundPayment.isPending;
+  const afterPaymentChange = (updated: CaseDetail) => {
+    setLastPayment(null);
+    voidPayment.reset();
+    refundPayment.reset();
+    queryClient.setQueryData(getGetCaseQueryKey(id), updated);
+    queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(id) });
+    refreshPaymentViews();
+  };
   const updatePayment = async (paymentId: string, data: PaymentEditData) => {
     const res = await fetch(`${basePath}/api/cases/${id}/payments/${paymentId}`, {
       method: 'PATCH',
@@ -1454,9 +1656,6 @@ function CaseDetailPage() {
     const payload = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error((payload as { error?: string }).error || 'Payment could not be updated.');
     afterPaymentChange(payload as CaseDetail);
-    queryClient.invalidateQueries({ queryKey: getGetReportsSummaryQueryKey() });
-    queryClient.invalidateQueries({ queryKey: getGetReportCollectionsQueryKey() });
-    queryClient.invalidateQueries({ queryKey: getListInvoicesQueryKey() });
   };
   const deletePayment = async (paymentId: string) => {
     const res = await fetch(`${basePath}/api/cases/${id}/payments/${paymentId}`, {
@@ -1467,10 +1666,6 @@ function CaseDetailPage() {
     const payload = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error((payload as { error?: string }).error || 'Payment could not be deleted.');
     afterPaymentChange(payload as CaseDetail);
-    setLastPayment(null);
-    queryClient.invalidateQueries({ queryKey: getGetReportsSummaryQueryKey() });
-    queryClient.invalidateQueries({ queryKey: getGetReportCollectionsQueryKey() });
-    queryClient.invalidateQueries({ queryKey: getListInvoicesQueryKey() });
   };
   const editNote = (noteId: string, text: string) => { const next = window.prompt('Edit note', text); if (next === null || !next.trim() || next.trim() === text) return; noteUpdate.mutate({ id, noteId, data: { text: next.trim() } }, { onSuccess: () => queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(id) }) }); };
   const deleteNote = (noteId: string) => { if (!window.confirm('Delete this note? This cannot be undone.')) return; noteDelete.mutate({ id, noteId }, { onSuccess: () => queryClient.invalidateQueries({ queryKey: getGetCaseQueryKey(id) }) }); };
@@ -1578,8 +1773,8 @@ function CaseDetailPage() {
   const [printSeq, setPrintSeq] = useState(0);
   // Every add-form on this page is secondary to the file itself, so they open
   // on request instead of turning the page into a stack of empty inputs.
+  const sectionHighlight = useRef<Animation | null>(null);
   const [showCourtForm, setShowCourtForm] = useState(false);
-  const [showPaymentForm, setShowPaymentForm] = useState(false);
   const [showNoteForm, setShowNoteForm] = useState(false);
   const [showSigForm, setShowSigForm] = useState(false);
   // Reopening application (Ontario Form 102.1, Early Resolution): the office
@@ -1622,7 +1817,7 @@ function CaseDetailPage() {
   const [reopeningBusy, setReopeningBusy] = useState(false);
   const [reopeningError, setReopeningError] = useState('');
   const [reopeningNotice, setReopeningNotice] = useState('');
-  const reopeningFormRef = useRef<HTMLDivElement>(null);
+  const reopeningPreviewButton = useRef<HTMLButtonElement>(null);
   const signatureRequests = sigQuery.data?.data ?? [];
   const recordQuery = useGetSignatureRecord(id, openRecordId, {
     query: { queryKey: getGetSignatureRecordQueryKey(id, openRecordId), enabled: !!openRecordId },
@@ -1842,14 +2037,6 @@ function CaseDetailPage() {
       setRetainerViewLoading(false);
     }
   };
-  useEffect(() => {
-    if (!retainerViewOpen) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') closeRetainerView();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [retainerViewOpen]);
   useEffect(() => () => {
     if (retainerViewUrl.current) URL.revokeObjectURL(retainerViewUrl.current);
   }, []);
@@ -1898,7 +2085,19 @@ function CaseDetailPage() {
       hst: value ? String(hst) : '',
     }));
   };
-  const useRetainerTemplate = () => {
+  const openSignatureForm = () => {
+    setShowReopeningForm(false);
+    setShowRetainer(false);
+    setShowSigForm(true);
+    setSigForm((current) => ({
+      ...current,
+      title: current.title.trim() || 'Retainer agreement',
+      agreementText: current.agreementText.trim() || retainerTerms(),
+    }));
+    setSigNotice((current) => ({ ...current, __template: '' }));
+    setTimeout(() => sigFormRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60);
+  };
+  const prepareRetainerPdf = () => {
     const defaults = buildRetainerDefaults();
     setRetainerFields(defaults);
     setLawyerSignature(null);
@@ -1907,17 +2106,9 @@ function CaseDetailPage() {
     setSignatureName('Mukhtar Ahmad');
     setRetainerPadKey((key) => key + 1);
     setRetainerError('');
-    setShowReopeningForm(false);
     setShowRetainer(true);
-    setShowSigForm(true);
     void loadSavedSignatures(defaults.paralegalName);
-    setSigForm((current) => ({
-      title: current.title.trim() || 'Retainer agreement',
-      documentId: current.documentId,
-      agreementText: current.agreementText.trim() || retainerTerms(),
-    }));
-    setSigNotice((current) => ({ ...current, __template: 'Fields filled from this file — check them, sign as the authorized paralegal, then generate the PDF.' }));
-    setTimeout(() => sigFormRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60);
+    setSigNotice((current) => ({ ...current, __template: '' }));
   };
   const generateRetainerPdf = async () => {
     if (!retainerFields.clientName.trim()) return;
@@ -1936,7 +2127,7 @@ function CaseDetailPage() {
       setSigForm((current) => ({ ...current, title: current.title.trim() || 'Retainer agreement', documentId: (data as { id?: string }).id || '' }));
       setSigNotice((current) => ({
         ...current,
-        __template: `${(data as { name?: string }).name || 'Retainer agreement'} generated${lawyerSignature ? ' with your signature' : ''} and attached below — create the signing link to send it to the client.`,
+        __template: `PDF attached${lawyerSignature ? ' with your signature' : ''}.`,
       }));
     } catch (err) {
       setRetainerError(err instanceof Error ? err.message : 'The retainer PDF could not be generated.');
@@ -1952,13 +2143,22 @@ function CaseDetailPage() {
   ) => {
     setReopeningFields((current) => ({ ...current, [key]: value }));
   };
+  const reopeningInput = (
+    key: Exclude<keyof typeof reopeningFields, 'ground' | 'aAttempt' | 'bNotice' | 'bOption' | 'previousApplication'>,
+    label: string, testId: string, type = 'text', full = false,
+  ) => (
+    <label className={`form-field${full ? ' full' : ''}`}>
+      <span className="form-label">{label}</span>
+      <input className="field" type={type} data-testid={`input-reopening-${testId}`} value={reopeningFields[key]}
+        onChange={(e) => setReopeningField(key, e.target.value)} />
+    </label>
+  );
   const openReopeningForm = () => {
     setReopeningFields(buildReopeningDefaults());
     setReopeningError('');
     setReopeningNotice('');
     setShowReopeningForm(true);
     setShowSigForm(false);
-    setTimeout(() => reopeningFormRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60);
   };
   const saveReopeningForm = async () => {
     const res = await fetch(`${basePath}/api/cases/${id}/reopening-form`, {
@@ -2046,7 +2246,9 @@ function CaseDetailPage() {
   }, [printSeq]);
 
   const courtDates = useMemo(
-    () => [...(item?.courtDates || [])].sort((a, b) => String(a.date).localeCompare(String(b.date))),
+    () => [...(item?.courtDates || [])].sort((a, b) =>
+      String(a.date).localeCompare(String(b.date)) || (a.time || '24:00').localeCompare(b.time || '24:00')
+    ),
     [item?.courtDates],
   );
 
@@ -2169,56 +2371,58 @@ function CaseDetailPage() {
 
   if (detail.isLoading) return <><PageHeader eyebrow="Case file" title="Loading case…" /><LoadingState rows={6} /></>;
   if (detail.isError || !item) return <><PageHeader eyebrow="Case file" title="Case unavailable" /><ErrorState onRetry={() => detail.refetch()} /></>;
-  const setField = (key: string, value: string) => setForm((current) => ({ ...current, [key]: value }));
-  // Cards stay mounted even when empty so the ticket, photo or fee can always be
-  // added from the card itself — the Edit button opens the full form.
-  // Every notice in the matter. Files opened before the ticket list existed
-  // still carry their single ticket in the legacy columns, so fall back to it.
-  const tickets = (item.tickets ?? []).filter((ticket) => ticket.ticketNumber || ticket.statuteCode || ticket.offenceDescription);
-  const workflowRows = ([
-    ['Retainer', item.retainerAmount ? `${money(item.retainerAmount)}${item.retainerPaidDate ? ` · paid ${dateLabel(item.retainerPaidDate)}` : ''}` : ''],
-    ['Retainer signed', item.retainerSignedDate ? dateLabel(item.retainerSignedDate) : ''],
-    ['Set fine', item.setFine ? money(item.setFine) : ''],
-    ['Victim surcharge', item.victimSurcharge ? money(item.victimSurcharge) : ''],
-    ['Disbursements', item.disbursements ? money(item.disbursements) : ''],
-    ['Disclosure requested', item.disclosureRequestedDate ? dateLabel(item.disclosureRequestedDate) : ''],
-    ['Disclosure received', item.disclosureReceivedDate ? dateLabel(item.disclosureReceivedDate) : ''],
-    ['Outcome', item.outcome || ''],
-    ['Reduced charge', item.reducedCharge || ''],
-    ['Court fine', item.courtFineAmount ? money(item.courtFineAmount) : ''],
-    ['Demerit points', item.demeritPoints ? String(item.demeritPoints) : ''],
-    ['Licence suspended', item.licenceSuspended === true ? `Yes${item.suspensionDays ? ` · ${item.suspensionDays} days` : ''}` : item.licenceSuspended === false ? 'No' : ''],
-    ['Closed date', item.closedDate ? dateLabel(item.closedDate) : ''],
-  ] as [string, string][]).filter(([, value]) => value);
+  const tickets = item.tickets?.length ? item.tickets : (item.ticketNumber || item.statuteCode || item.offenceDescription ? [item] : []);
+  const editor = { item, saveSection, busy: update.isPending };
   const nextAppearance = courtDates.find((entry) => (daysUntil(entry.date) ?? -1) >= 0);
-  const jumpTo = (key: string, after?: () => void) => {
-    after?.();
-    setTimeout(() => document.getElementById(key)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
+  const courtLocation = courtWhere(nextAppearance, item);
+  const jumpTo = (key: string) => {
+    const section = document.getElementById(key);
+    if (!section) return;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    section.scrollIntoView({ behavior: reducedMotion ? 'instant' : 'smooth', block: 'start' });
+
+    // Documents has a wrapper around its card. Highlight the actual card in every section.
+    const card = section.matches('.card') ? section : section.querySelector('.card') ?? section;
+    sectionHighlight.current?.cancel();
+    const glow = { outline: '3px solid hsl(var(--accent))', backgroundColor: 'hsl(var(--accent) / 0.12)' };
+    const rest = { outline: '3px solid transparent', backgroundColor: 'hsl(var(--card))' };
+    sectionHighlight.current = card.animate(
+      reducedMotion ? [glow, glow] : [glow, { ...glow, offset: 0.32 }, rest, glow, rest],
+      { duration: 1800, easing: 'ease-in-out' },
+    );
   };
-  const openEdit = () => {
-    if (!editing) setEditing(true);
-    setTimeout(() => document.getElementById('case-edit')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
-  };
-  return <><div className="detail-hero"><div><Link href="/cases" className="muted" data-testid="link-back-cases" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, textDecoration: 'none', fontSize: 11 }}><ArrowLeft size={13} /> Case register</Link><div className="eyebrow" style={{ marginTop: 20 }}>Case file</div><h1 className="page-title">{item.clientName}</h1><div className="detail-id">CASE #{item.caseNumber}</div><div className="detail-contact" style={{ display: 'flex', flexWrap: 'wrap', gap: 14, fontSize: 12, marginTop: 8 }}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Phone size={12} className="muted" />{item.phone ? <a href={`tel:${item.phone}`} data-testid="link-case-phone" style={{ color: 'hsl(var(--accent))', textDecoration: 'none', fontWeight: 700 }}>{item.phone}</a> : <span className="muted" data-testid="text-case-phone-empty">—</span>}</span><span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Mail size={12} className="muted" />{item.email ? <a href={`mailto:${item.email}`} data-testid="link-case-email" style={{ color: 'hsl(var(--accent))', textDecoration: 'none', fontWeight: 700 }}>{item.email}</a> : <span className="muted" data-testid="text-case-email-empty">—</span>}</span></div></div><div className="button-row" style={{ display: 'flex', gap: 8 }}>{item.priority && item.priority !== 'Normal' ? <span className="pill pill-default">{item.priority} priority</span> : null}<StatusPill status={item.status} /><select className="select" aria-label="Update case status" data-testid="select-case-status-quick" style={{ width: 168 }} value={item.status || 'Open'} disabled={update.isPending} onChange={(e) => changeStatus(e.target.value)}>{statuses.map((s) => <option key={s} value={s}>{s}</option>)}{!item.retainerSignedDate && <option value="Not Retained">Not Retained</option>}</select><button className="button button-ghost" data-testid="button-edit-case" onClick={() => editing ? setEditing(false) : startEdit()}>{editing ? <X size={15} /> : <NotebookPen size={15} />} {editing ? 'Cancel edit' : 'Edit record'}</button><button className="button button-danger" data-testid="button-delete-case" onClick={deleteThis} disabled={remove.isPending}><Trash2 size={14} /></button></div></div>
+  return <><div className="detail-hero"><div><Link href="/cases" className="muted" data-testid="link-back-cases" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, textDecoration: 'none', fontSize: 11 }}><ArrowLeft size={13} /> Case register</Link><div className="eyebrow" style={{ marginTop: 20 }}>Case file</div><h1 className="page-title">{item.clientName}</h1><div className="detail-id">CASE #{item.caseNumber}</div><div className="detail-contact" style={{ display: 'flex', flexWrap: 'wrap', gap: 14, fontSize: 12, marginTop: 8 }}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Phone size={12} className="muted" />{item.phone ? <a href={`tel:${item.phone}`} data-testid="link-case-phone" style={{ color: 'hsl(var(--accent))', textDecoration: 'none', fontWeight: 700 }}>{item.phone}</a> : <span className="muted" data-testid="text-case-phone-empty">—</span>}</span><span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Mail size={12} className="muted" />{item.email ? <a href={`mailto:${item.email}`} data-testid="link-case-email" style={{ color: 'hsl(var(--accent))', textDecoration: 'none', fontWeight: 700 }}>{item.email}</a> : <span className="muted" data-testid="text-case-email-empty">—</span>}</span></div></div><div className="button-row" style={{ display: 'flex', gap: 8 }}>{item.priority && item.priority !== 'Normal' ? <span className="pill pill-default">{item.priority} priority</span> : null}<StatusPill status={item.status} /><select className="select" aria-label="Update case status" data-testid="select-case-status-quick" style={{ width: 168 }} value={item.status || 'Open'} disabled={update.isPending} onChange={(e) => changeStatus(e.target.value)}>{statuses.map((s) => <option key={s} value={s}>{s}</option>)}{!item.retainerSignedDate && <option value="Not Retained">Not Retained</option>}</select><button className="button button-danger" data-testid="button-delete-case" onClick={deleteThis} disabled={remove.isPending}><Trash2 size={14} /></button></div></div>
     {(item.totalOwed > 0 || item.amountReceived > 0 || item.creditBalance > 0) && <div className="money-band"><div className="money-cell"><div className="money-label">{item.retainerSignedDate ? 'Total owed' : 'Quoted fee'}</div><div className="money-value">{money(item.totalOwed)}</div></div>{item.amountReceived > 0 && <div className="money-cell"><div className="money-label">Received</div><div className="money-value" style={{ color: 'hsl(var(--chart-2))' }}>{money(item.amountReceived)}</div></div>}{item.retainerSignedDate ? <div className="money-cell"><div className="money-label">Balance owing</div><div className="money-value warn">{money(item.balanceOwing)}</div></div> : <div className="money-cell"><div className="money-label">Retainer status</div><div className="money-value warn">{item.amountReceived > 0 ? 'Not signed (not counted)' : 'Not retained'}</div></div>}{item.creditBalance > 0 && <div className="money-cell"><div className="money-label">Client credit</div><div className="money-value" data-testid="value-case-credit" style={{ color: 'hsl(var(--chart-2))' }}>{money(item.creditBalance)}</div></div>}</div>}
-    {/* The facts this file is worked from, above the fold. The ticket number
-        already sits under the client name, so it is not repeated here. */}
-    <div className="case-strip">
-      <div className="case-strip-cell"><span>Offence date</span><strong>{item.offenceDate ? dateLabel(item.offenceDate) : '—'}</strong></div>
-      <div className="case-strip-cell"><span>Filed date</span><strong data-testid="text-strip-filed-date">{item.filedDate ? dateLabel(item.filedDate) : '—'}</strong></div>
-      <div className="case-strip-cell"><span>Next appearance</span><strong>{nextAppearance ? <>{dateLabel(nextAppearance.date)}{nextAppearance.time ? ` · ${courtTimeLabel(nextAppearance.time)}` : ''} <CountdownBadge date={nextAppearance.date} /></> : '—'}</strong></div>
-      <div className="case-strip-cell"><span>Court</span><strong>{courtWhere(nextAppearance, item) || courtWhere(null, item) || '—'}</strong></div>
-      <div className="case-strip-cell"><span>Court file no.</span><strong className="mono">{item.courtFileNumber || '—'}</strong></div>
-      <div className="case-strip-cell"><span>Documents</span><strong data-testid="text-strip-doc-count">{docs.length}{(() => { const gaps = missingCategories(item, docs.map((doc) => doc.category)).length; return gaps ? <span className="casefile-missing-inline"> · {gaps} missing</span> : null; })()}</strong></div>
-    </div>
+    {update.isError && update.variables?.data.status && <div role="alert" className="intake-warn">Could not update case status.</div>}
+    <section id="case-overview" className="card matter-card" data-testid="section-matter">
+      <CaseSectionEditor key={id} {...editor} section="matter" title="Matter details">
+        <dl className="matter-summary">
+          <div>
+            <dt><Calendar size={14} aria-hidden="true" /> Next appearance</dt>
+            <dd>
+              <button type="button" className="matter-appearance" onClick={() => jumpTo('case-court-dates')} title="Go to court dates">
+                {nextAppearance ? <>{dateLabel(nextAppearance.date)}{nextAppearance.time && ` · ${courtTimeLabel(nextAppearance.time)}`}</> : 'Not scheduled'}
+              </button>
+            </dd>
+          </div>
+          <div>
+            <dt><CalendarClock size={14} aria-hidden="true" /> Next follow-up</dt>
+            <dd>{item.nextFollowUpDate ? dateLabel(item.nextFollowUpDate) : 'Not set'}</dd>
+          </div>
+          {courtLocation && <div><dt>Court</dt><dd>{courtLocation}</dd></div>}
+          {item.offenceDate && <div><dt>Offence date</dt><dd>{dateLabel(item.offenceDate)}</dd></div>}
+        </dl>
+      </CaseSectionEditor>
+    </section>
     {/* Quick jump: one tap to the part of the file you need. */}
     <nav className="case-nav" aria-label="Case sections" data-testid="case-nav">
-      {([['case-tickets', 'Tickets'], ['case-overview', 'Matter'], ['case-workflow', 'Fees & outcome'], ['case-court-dates', 'Court dates'], ['case-documents', 'Documents'], ['case-signatures', 'Retainer'], ['case-payments', 'Payments'], ['case-notes', 'Notes'], ['case-portal', 'Portal']] as [string, string][]).map(([key, label]) => (
-        <button key={key} type="button" className="case-nav-link" onClick={() => jumpTo(key)}>{label}</button>
+      {Object.entries(caseSections).map(([key, { label, icon: Icon }]) => (
+        <button key={key} type="button" className="case-nav-link" data-section={key} aria-controls={`case-${key}`} onClick={() => jumpTo(`case-${key}`)}>
+          <Icon size={15} aria-hidden="true" /> {label}
+        </button>
       ))}
     </nav>
 
-    {editing ? <section id="case-edit" className="card detail-card" style={{ marginBottom: 18 }}><div className="section-head"><div><div className="section-title">Edit case record</div><div className="section-kicker">Changes save back to the case register.</div></div><button className="button button-accent" data-testid="button-save-case" disabled={update.isPending || !form.intakeDate || !form.offenceDate || !form.totalFee} onClick={saveEdit}>{update.isPending ? <Loader2 className="animate-spin" size={15} /> : <Check size={15} />} Save changes</button></div><div className="form-grid">{[['intakeDate','Intake date','date'],['offenceDate','Offence date','date'],['filedDate','Filed date','date'],['officeCode','Office code','text'],['courtLocation','Court location','text'],['courtFileNumber','Court file no.','text'],['courtRoomNumber','Court room','text'],['totalFee','Total fee (CAD)','number'],['nextFollowUpDate','Next follow-up','date']].map(([key, label, type]) => <div className="form-field" key={key}><label className="form-label">{label}</label><input className="field" type={type} data-testid={`input-edit-${key}`} value={form[key] || ''} onChange={(e) => setField(key, e.target.value)} /></div>)}<div className="form-field"><label className="form-label">Retainer signed <span className="muted">(client signed retainer)</span></label><div style={{ display: 'flex', gap: 6 }}><input className="field" type="date" data-testid="input-edit-retainerSignedDate" value={form.retainerSignedDate || ''} onChange={(e) => setField('retainerSignedDate', e.target.value)} /><button type="button" className="button button-ghost" data-testid="button-mark-retainer-signed" style={{ whiteSpace: 'nowrap', padding: '0 8px' }} onClick={() => setField('retainerSignedDate', localToday())}>Today</button></div></div><div className="form-field"><label className="form-label">Status</label><select className="select" data-testid="select-edit-status" value={form.status || ''} onChange={(e) => setField('status', e.target.value)}>{statuses.map((entry) => <option key={entry}>{entry}</option>)}{!item.retainerSignedDate && <option>Not Retained</option>}</select></div><div className="form-field full"><label className="form-label">Tickets</label><TicketRowsEditor rows={ticketRows} onChange={setTicketRows} /></div><div className="edit-extra" style={{ marginTop: 14, borderTop: '1px solid hsl(var(--border))', paddingTop: 14 }}><div className="form-grid">{[['responseDeadline','Response deadline','date'],['citationIssuingAgency','Issuing agency','text'],['officerName','Officer name','text'],['officerBadgeNumber','Badge number','text'],['offenceLocation','Offence location','text'],['speedAlleged','Speed alleged','number'],['speedLimit','Speed limit','number'],['courtJurisdiction','Jurisdiction','text'],['hearingType','Hearing type','text'],['partType','Part type','text'],['retainerAmount','Retainer amount','number'],['retainerPaidDate','Retainer paid date','date'],['setFine','Set fine','number'],['victimSurcharge','Victim surcharge','number'],['disbursements','Disbursements','number'],['outcome','Outcome','text'],['reducedCharge','Reduced charge','text'],['courtFineAmount','Court fine (CAD)','number'],['demeritPoints','Demerit points','number'],['suspensionDays','Suspension days','number'],['closedDate','Closed date','date'],['assignedTo','Assigned to','text']].map(([key, label, type]) => <div className="form-field" key={key}><label className="form-label">{label}</label><input className="field" type={type} data-testid={`input-edit-${key}`} value={form[key] || ''} onChange={(e) => setField(key, e.target.value)} /></div>)}<div className="form-field"><label className="form-label">Licence suspended</label><select className="select" value={form.licenceSuspended || ''} onChange={(e) => setField('licenceSuspended', e.target.value)}><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select></div><div className="form-field"><label className="form-label">Priority</label><select className="select" value={form.priority || 'Normal'} onChange={(e) => setField('priority', e.target.value)}>{['Low', 'Normal', 'High', 'Urgent'].map((p) => <option key={p}>{p}</option>)}</select></div><div className="form-field full"><label className="form-label">Tags <span className="muted">(comma separated)</span></label><input className="field" value={form.tags || ''} onChange={(e) => setField('tags', e.target.value)} /></div><div className="form-field"><label className="form-label">Disclosure requested</label><input className="field" type="date" value={form.disclosureRequestedDate || ''} onChange={(e) => setField('disclosureRequestedDate', e.target.value)} /></div><div className="form-field"><label className="form-label">Disclosure received</label><input className="field" type="date" value={form.disclosureReceivedDate || ''} onChange={(e) => setField('disclosureReceivedDate', e.target.value)} /></div></div></div><div className="form-field full" style={{ gridColumn: '1 / -1', marginTop: 14 }}><label className="form-label">Payments on this case <span className="muted">(edit or delete a recorded payment)</span></label><PaymentsEditor payments={item.payments || []} onSave={updatePayment} onDelete={deletePayment} onVoid={voidPay} onRefund={refundPay} testIdPrefix="edit-" showEmpty={false} /></div></div>{update.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 13 }}>Could not save changes.</div>}</section> : null}
     {item.status === 'Confirmed' && confirmationDocs.length === 0 && <section className="card detail-card confirmation-prompt" data-testid="section-confirmation">
       <input ref={confirmationInput} type="file" accept="image/*,application/pdf" hidden data-testid="input-confirmation-upload" onChange={uploadConfirmation} />
       <div className="section-head">
@@ -2240,67 +2444,22 @@ function CaseDetailPage() {
     <div className="detail-grid"><div className="stack">
       {/* ── TICKETS (top of the file — the notices are the matter) ── */}
       <section id="case-tickets" className="card detail-card" data-testid="section-tickets">
-        <div className="section-head">
-          <div><div className="section-title">Tickets</div><div className="section-kicker">Every notice in this one matter — one case, one fee, one invoice.</div></div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-            <span className="pill pill-default" style={{ whiteSpace: 'nowrap' }}>{tickets.length} {tickets.length === 1 ? 'ticket' : 'tickets'}</span>
-            <button type="button" className="button button-ghost" data-testid="button-edit-tickets" style={{ minHeight: 28, padding: '0 10px', whiteSpace: 'nowrap' }} onClick={openEdit}><PenLine size={13} /> Edit</button>
-          </div>
-        </div>
-        {tickets.length ? (
-          <div style={{ display: 'grid', gap: 10 }}>
-            {tickets.map((ticket, index) => (
-              <div key={ticket.id} data-testid={`ticket-row-${ticket.id}`} style={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', gap: 12, alignItems: 'baseline', borderTop: index ? '1px solid hsl(var(--border))' : 'none', paddingTop: index ? 10 : 0 }}>
-                <div className="mono" style={{ fontSize: 12, fontWeight: 700 }}>{ticket.ticketNumber || `Ticket ${index + 1}`}</div>
-                <div style={{ fontSize: 12 }}>{ticket.offenceDescription || 'Offence not described'}</div>
-                <div className="mono muted" style={{ fontSize: 11 }}>{ticket.statuteCode || '—'}</div>
-              </div>
-            ))}
-          </div>
-        ) : <div className="muted" style={{ fontSize: 12 }}>No ticket recorded yet — use Edit to add the ticket number, offence and statute.</div>}
-      </section>
-
-      <section id="case-overview" className="card detail-card">
-        <div className="section-head">
-          <div><div className="section-title">Matter details</div><div className="section-kicker">The facts you need at a glance.</div></div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-            <ClipboardList size={18} className="muted" />
-            <button type="button" className="button button-ghost" data-testid="button-edit-matter" style={{ minHeight: 28, padding: '0 10px', whiteSpace: 'nowrap' }} onClick={openEdit}><PenLine size={13} /> Edit</button>
-          </div>
-        </div>
-        <div className="form-grid">
-          {tickets.length === 0 && <>
-            <div><div className="form-label">Offence</div><div style={{ fontSize: 13, marginTop: 5 }}>{item.offenceDescription || 'Not provided'}</div></div>
-            <div><div className="form-label">Statute</div><div className="mono" style={{ marginTop: 5 }}>{item.statuteCode || '—'}</div></div>
-          </>}
-          <div><div className="form-label">Next follow-up</div><div style={{ fontSize: 13, marginTop: 5, color: 'hsl(var(--accent))' }}>{dateLabel(item.nextFollowUpDate)}</div></div>
-          {([['Officer', item.officerName || ''], ['Badge number', item.officerBadgeNumber || ''], ['Issuing agency', item.citationIssuingAgency || ''], ['Office code', item.officeCode || ''], ['Hearing', [item.hearingType, item.courtJurisdiction].filter(Boolean).join(' · ')], ['Court room', item.courtRoomNumber || ''], ['Assigned to', item.assignedTo || '']] as [string, string][]).filter(([, value]) => value).map(([label, value]) => <div key={label}><div className="form-label">{label}</div><div className="mono" style={{ fontSize: 12, marginTop: 5 }}>{value}</div></div>)}
-          {(item.tags || []).length ? <div><div className="form-label">Tags</div><div style={{ fontSize: 13, marginTop: 5 }}>{(item.tags || []).join(', ')}</div></div> : null}
-        </div>
-      </section>
-
-      {/* ── FEES & OUTCOME ── */}
-      <section id="case-workflow" className="card detail-card" data-testid="section-workflow">
-        <div className="section-head">
-          <div><div className="section-title">Fees &amp; outcome</div><div className="section-kicker">Retainer, disclosure dates and how the matter resolved.</div></div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-            <Wallet size={18} className="muted" />
-            <button type="button" className="button button-ghost" data-testid="button-edit-fees" style={{ minHeight: 28, padding: '0 10px', whiteSpace: 'nowrap' }} onClick={openEdit}><PenLine size={13} /> Edit</button>
-          </div>
-        </div>
-        <div className="form-grid">
-          {workflowRows.length === 0 ? <div style={{ gridColumn: '1 / -1' }} className="muted" data-testid="text-fees-empty">No fee, disclosure or outcome details recorded yet — use Edit to add them.</div> : workflowRows.map(([label, value]) => (
-            <div key={label}><div className="form-label">{label}</div><div style={{ fontSize: 13, marginTop: 5 }}>{value}</div></div>
-          ))}
-        </div>
+        <CaseSectionEditor key={id} {...editor} section="tickets" title="Tickets">
+          {tickets.length ? tickets.map((ticket, index) => (
+            <div className="case-ticket-summary" key={ticket.id} data-testid={`ticket-row-${ticket.id}`}>
+              <strong className="mono">{ticket.ticketNumber || `Ticket ${index + 1}`}</strong>
+              <span>{ticket.offenceDescription}</span>
+              <span className="mono muted">{ticket.statuteCode}</span>
+            </div>
+          )) : <div className="muted">No tickets yet.</div>}
+        </CaseSectionEditor>
       </section>
 
       {/* ── COURT DATES ── */}
       <section id="case-court-dates" className="card detail-card" data-testid="section-court-dates">
         <div className="section-head">
-          <div><div className="section-title">Court dates</div><div className="section-kicker">Schedule appearances and log outcomes — every date is mirrored to the calendar.</div></div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-            <Calendar size={18} className="muted" />
+          <CaseHeading section="court-dates" />
+          <div>
             <button className="button button-ghost" data-testid="button-toggle-court-form" style={{ minHeight: 28, padding: '0 10px' }} onClick={() => { if (showCourtForm) { closeCourtForm(); return; } setCourtError(''); setEditingCourtId(''); setCourtForm(blankCourtForm()); setShowCourtForm(true); }}>{showCourtForm ? <X size={13} /> : <Plus size={13} />} {showCourtForm ? 'Cancel' : 'Add date'}</button>
           </div>
         </div>
@@ -2337,8 +2496,8 @@ function CaseDetailPage() {
               <input className="field" type="date" data-testid="input-court-date" value={courtForm.date} onChange={(e) => setCourtForm({ ...courtForm, date: e.target.value })} />
             </div>
             <div className="form-field">
-              <label className="form-label">Time <span className="muted">(optional)</span></label>
-              <input className="field" type="time" data-testid="input-court-time" value={courtForm.time} onChange={(e) => setCourtForm({ ...courtForm, time: e.target.value })} />
+              <label className="form-label" htmlFor="input-court-time">Time <span className="muted">(optional)</span></label>
+              <CourtTimeSelect id="input-court-time" value={courtForm.time} onChange={(time) => setCourtForm({ ...courtForm, time })} />
             </div>
             <div className="form-field">
               <label className="form-label">Courthouse</label>
@@ -2366,72 +2525,98 @@ function CaseDetailPage() {
       </section>
 
       {/* ── DOCUMENTS ── */}
-      <div id="case-documents"><CaseDocuments caseId={id} facts={item} /></div>
+      <div id="case-documents">
+        <CaseDocuments key={id} caseId={id} caseNumber={item.caseNumber} clientName={item.clientName}
+          heading={<CaseHeading section="documents">Case file</CaseHeading>} />
+      </div>
 
       {/* ── RETAINER, REOPENING FORM & SIGNATURES ── */}
       <section id="case-signatures" className="card detail-card" data-testid="section-signatures">
-        <div className="section-head">
-          <div><div className="section-title">Retainer, reopening form &amp; signatures</div><div className="section-kicker">Send an agreement or a Form 102.1 reopening application for signature — the signed PDF is filed on the case automatically.</div></div>
-          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-            <button className="button button-ghost" data-testid="button-toggle-reopening-form" style={{ minHeight: 30, padding: '0 10px', whiteSpace: 'nowrap' }} onClick={() => { if (showReopeningForm) { setShowReopeningForm(false); } else { openReopeningForm(); } }}>{showReopeningForm ? <X size={13} /> : <FileText size={13} />} Reopening form</button>
-            <button className="button button-ghost" data-testid="button-toggle-signature-form" style={{ minHeight: 30, padding: '0 10px', whiteSpace: 'nowrap' }} onClick={() => { if (showSigForm) { setShowSigForm(false); } else { setShowReopeningForm(false); useRetainerTemplate(); } }}>{showSigForm ? <X size={13} /> : <Plus size={13} />} {showSigForm ? 'Close' : 'New request'}</button>
+        <Dialog.Root open={showReopeningForm} onOpenChange={(open) => {
+          if (open) openReopeningForm();
+          else if (!reopeningBusy) setShowReopeningForm(false);
+        }}>
+        <div className="retainer-head">
+          <CaseHeading section="signatures" />
+          <div className={`retainer-date${item.retainerSignedDate ? ' is-signed' : ''}`}>
+            <CaseSectionEditor key={id} {...editor} section="retainer" title={item.retainerSignedDate ? `Signed ${dateLabel(item.retainerSignedDate)}` : 'Not signed'} />
+          </div>
+          <div className="retainer-actions">
+            <Dialog.Trigger asChild>
+              <button type="button" className="button button-ghost" data-testid="button-toggle-reopening-form">
+                <FileText size={14} aria-hidden="true" /> Reopening form
+              </button>
+            </Dialog.Trigger>
+            <button type="button" className="button button-primary" data-testid="button-toggle-signature-form" aria-expanded={showSigForm} onClick={() => showSigForm ? setShowSigForm(false) : openSignatureForm()}>
+              {showSigForm ? <><X size={13} /> Close</> : <><Plus size={13} /> New request</>}
+            </button>
           </div>
         </div>
         {reopeningNotice && !showReopeningForm && <div className="sig-notice" data-testid="notice-reopening-form" style={{ marginBottom: 10 }}>{reopeningNotice}</div>}
-        {showReopeningForm && <div className="mini-form" data-testid="section-reopening-builder" ref={reopeningFormRef} style={{ marginBottom: 12 }}>
-          <div className="section-head" style={{ marginBottom: 6 }}>
-            <div>
-              <div className="section-title" style={{ fontSize: 15 }}>Reopening application — Form 102.1 (Early Resolution)</div>
-              <div className="section-kicker">Ontario Court of Justice, s. 11(1) Provincial Offences Act. Pre-filled from this file — check every field, then save the PDF or send it to the client to sign.</div>
+        <Dialog.Portal>
+          <Dialog.Overlay className="reopening-backdrop" />
+          <Dialog.Content className="reopening-modal" data-testid="section-reopening-builder" aria-busy={reopeningBusy}
+            onInteractOutside={(event) => event.preventDefault()}
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              document.getElementById('reopening-title')?.focus();
+            }}>
+          <header className="reopening-header">
+            <span className="case-symbol" data-section="signatures"><FileText size={21} aria-hidden="true" /></span>
+            <div id="reopening-title" tabIndex={-1}>
+              <Dialog.Title>Reopening application</Dialog.Title>
+              <Dialog.Description>Form 102.1 · Early Resolution · Case #{item.caseNumber}</Dialog.Description>
             </div>
-            <button className="button button-ghost" data-testid="button-close-reopening-form" style={{ minHeight: 28, padding: '0 8px', flexShrink: 0 }} onClick={() => setShowReopeningForm(false)}><X size={13} /> Close</button>
-          </div>
-          <div className="form-grid">
-            <div className="form-field full">
-              <label className="form-label">Client's full legal name</label>
-              <input className="field" data-testid="input-reopening-client" value={reopeningFields.clientName} onChange={(e) => setReopeningField('clientName', e.target.value)} />
-            </div>
-            <div className="form-field"><label className="form-label">Street number</label><input className="field" data-testid="input-reopening-street-number" value={reopeningFields.streetNumber} onChange={(e) => setReopeningField('streetNumber', e.target.value)} /></div>
-            <div className="form-field"><label className="form-label">Street</label><input className="field" data-testid="input-reopening-street" value={reopeningFields.street} onChange={(e) => setReopeningField('street', e.target.value)} /></div>
-            <div className="form-field"><label className="form-label">Apt. number</label><input className="field" data-testid="input-reopening-apartment" value={reopeningFields.apartment} onChange={(e) => setReopeningField('apartment', e.target.value)} /></div>
-            <div className="form-field"><label className="form-label">Municipality</label><input className="field" data-testid="input-reopening-municipality" value={reopeningFields.municipality} onChange={(e) => setReopeningField('municipality', e.target.value)} /></div>
-            <div className="form-field"><label className="form-label">Postal code</label><input className="field" data-testid="input-reopening-postal" value={reopeningFields.postalCode} onChange={(e) => setReopeningField('postalCode', e.target.value)} /></div>
-            <div className="form-field"><label className="form-label">Phone</label><input className="field" data-testid="input-reopening-phone" value={reopeningFields.phone} onChange={(e) => setReopeningField('phone', e.target.value)} /></div>
-            <div className="form-field"><label className="form-label">Email</label><input className="field" type="email" data-testid="input-reopening-email" value={reopeningFields.email} onChange={(e) => setReopeningField('email', e.target.value)} /></div>
-            <div className="form-field full">
-              <label className="form-label">Offence description <span className="muted">(item 1)</span></label>
-              <input className="field" data-testid="input-reopening-offence" value={reopeningFields.offenceDescription} onChange={(e) => setReopeningField('offenceDescription', e.target.value)} />
-            </div>
-            <div className="form-field"><label className="form-label">File number</label><input className="field" data-testid="input-reopening-file" value={reopeningFields.fileNumber} onChange={(e) => setReopeningField('fileNumber', e.target.value)} /></div>
-            <div className="form-field"><label className="form-label">Offence date</label><input className="field" type="date" data-testid="input-reopening-offence-date" value={reopeningFields.offenceDate} onChange={(e) => setReopeningField('offenceDate', e.target.value)} /></div>
-            <div className="form-field"><label className="form-label">Conviction date</label><input className="field" type="date" data-testid="input-reopening-conviction-date" value={reopeningFields.convictionDate} onChange={(e) => setReopeningField('convictionDate', e.target.value)} /></div>
-            <div className="form-field full">
-              <label className="form-label">Ground <span className="muted">(item 2 — through no fault of my own)</span></label>
-              <select className="select" data-testid="select-reopening-ground" value={reopeningFields.ground} onChange={(e) => setReopeningField('ground', e.target.value as 'a' | 'b')}>
-                <option value="a">(a) I did not have the opportunity to dispute the charge or attend an early resolution meeting</option>
-                <option value="b">(b) I did not receive delivery of a notice or document relating to the offence</option>
-              </select>
-            </div>
+            <Dialog.Close type="button" className="button button-ghost" data-testid="button-close-reopening-form" disabled={reopeningBusy} aria-label="Close reopening form"><X size={17} /></Dialog.Close>
+          </header>
+          <fieldset className="reopening-body" disabled={reopeningBusy}>
+            <section className="form-grid">
+              <h3><UserRound size={16} aria-hidden="true" /> Client details</h3>
+              {reopeningInput('clientName', "Client's full legal name", 'client', 'text', true)}
+              {reopeningInput('streetNumber', 'Street number', 'street-number')}
+              {reopeningInput('street', 'Street', 'street')}
+              {reopeningInput('apartment', 'Apt. number', 'apartment')}
+              {reopeningInput('municipality', 'Municipality', 'municipality')}
+              {reopeningInput('postalCode', 'Postal code', 'postal')}
+              {reopeningInput('phone', 'Phone', 'phone', 'tel')}
+              {reopeningInput('email', 'Email', 'email', 'email', true)}
+            </section>
+            <section className="form-grid">
+              <h3><Gavel size={16} aria-hidden="true" /> Offence and conviction</h3>
+              {reopeningInput('offenceDescription', 'Offence description', 'offence')}
+              {reopeningInput('fileNumber', 'File number', 'file')}
+              {reopeningInput('offenceDate', 'Offence date', 'offence-date', 'date')}
+              {reopeningInput('convictionDate', 'Conviction date', 'conviction-date', 'date')}
+            </section>
+            <section className="form-grid">
+              <h3><ClipboardList size={16} aria-hidden="true" /> Grounds for reopening</h3>
+              <fieldset className="reopening-grounds" data-testid="select-reopening-ground">
+                <legend className="form-label">Through no fault of my own</legend>
+                <label><input type="radio" name="reopening-ground" value="a" checked={reopeningFields.ground === 'a'} onChange={() => setReopeningField('ground', 'a')} />
+                  (a) I did not have the opportunity to dispute the charge or attend an early resolution meeting.</label>
+                <label><input type="radio" name="reopening-ground" value="b" checked={reopeningFields.ground === 'b'} onChange={() => setReopeningField('ground', 'b')} />
+                  (b) I did not receive delivery of a notice or document relating to the offence.</label>
+              </fieldset>
             {reopeningFields.ground === 'a' ? (
               <>
                 <div className="form-field full">
-                  <label className="form-label">What the client was not able to do <span className="muted">(check one on the form)</span></label>
-                  <select className="select" data-testid="select-reopening-a-attempt" value={reopeningFields.aAttempt} onChange={(e) => setReopeningField('aAttempt', e.target.value as typeof reopeningFields.aAttempt)}>
+                  <label className="form-label" htmlFor="reopening-attempt">What the client was not able to do</label>
+                  <select className="select" id="reopening-attempt" data-testid="select-reopening-a-attempt" value={reopeningFields.aAttempt} onChange={(e) => setReopeningField('aAttempt', e.target.value as typeof reopeningFields.aAttempt)}>
                     <option value="">Choose…</option>
                     <option value="trial">Dispute the charge at trial</option>
                     <option value="early_resolution">Attend an early resolution meeting</option>
                   </select>
                 </div>
                 <div className="form-field full">
-                  <label className="form-label">Explanation <span className="muted">(printed on the lines under 2(a))</span></label>
-                  <textarea className="textarea" data-testid="input-reopening-a-explain" style={{ minHeight: 70 }} value={reopeningFields.aExplain} onChange={(e) => setReopeningField('aExplain', e.target.value)} placeholder="Why the client could not dispute the charge or attend the meeting…" />
+                  <label className="form-label" htmlFor="reopening-explain-a">Explanation · 2(a)</label>
+                  <textarea className="textarea" id="reopening-explain-a" data-testid="input-reopening-a-explain" style={{ minHeight: 70 }} value={reopeningFields.aExplain} onChange={(e) => setReopeningField('aExplain', e.target.value)} placeholder="Why the client could not dispute the charge or attend the meeting…" />
                 </div>
               </>
             ) : (
               <>
                 <div className="form-field">
-                  <label className="form-label">Notice or document not received</label>
-                  <select className="select" data-testid="select-reopening-b-notice" value={reopeningFields.bNotice} onChange={(e) => setReopeningField('bNotice', e.target.value as typeof reopeningFields.bNotice)}>
+                  <label className="form-label" htmlFor="reopening-notice">Notice or document not received</label>
+                  <select className="select" id="reopening-notice" data-testid="select-reopening-b-notice" value={reopeningFields.bNotice} onChange={(e) => setReopeningField('bNotice', e.target.value as typeof reopeningFields.bNotice)}>
                     <option value="">Choose…</option>
                     <option value="offence_notice">Offence Notice</option>
                     <option value="early_resolution_notice">Early Resolution Meeting Notice</option>
@@ -2439,22 +2624,22 @@ function CaseDetailPage() {
                   </select>
                 </div>
                 <div className="form-field">
-                  <label className="form-label">Option the client wants</label>
-                  <select className="select" data-testid="select-reopening-b-option" value={reopeningFields.bOption} onChange={(e) => setReopeningField('bOption', e.target.value as typeof reopeningFields.bOption)}>
+                  <label className="form-label" htmlFor="reopening-option">Option the client wants</label>
+                  <select className="select" id="reopening-option" data-testid="select-reopening-b-option" value={reopeningFields.bOption} onChange={(e) => setReopeningField('bOption', e.target.value as typeof reopeningFields.bOption)}>
                     <option value="">Choose…</option>
                     <option value="early_resolution">Early Resolution — Meet with Prosecutor</option>
                     <option value="trial">Trial Option</option>
                   </select>
                 </div>
                 <div className="form-field full">
-                  <label className="form-label">Explanation <span className="muted">(printed on the lines under 2(b))</span></label>
-                  <textarea className="textarea" data-testid="input-reopening-b-explain" style={{ minHeight: 70 }} value={reopeningFields.bExplain} onChange={(e) => setReopeningField('bExplain', e.target.value)} placeholder="How the client learned about the conviction…" />
+                  <label className="form-label" htmlFor="reopening-explain-b">Explanation · 2(b)</label>
+                  <textarea className="textarea" id="reopening-explain-b" data-testid="input-reopening-b-explain" style={{ minHeight: 70 }} value={reopeningFields.bExplain} onChange={(e) => setReopeningField('bExplain', e.target.value)} placeholder="How the client learned about the conviction…" />
                 </div>
               </>
             )}
             <div className="form-field full">
-              <label className="form-label">The conviction first came to the client's attention on <span className="muted">(item 3)</span></label>
-              <div style={{ display: 'flex', gap: 8 }}>
+              <span className="form-label" id="reopening-attention">When the client first learned of the conviction</span>
+              <div className="reopening-date" role="group" aria-labelledby="reopening-attention">
                 <input className="field" data-testid="input-reopening-attention-day" aria-label="Attention day" placeholder="Day" style={{ maxWidth: 90 }} value={reopeningFields.attentionDay} onChange={(e) => setReopeningField('attentionDay', e.target.value)} />
                 <select className="select" data-testid="select-reopening-attention-month" aria-label="Attention month" value={reopeningFields.attentionMonth} onChange={(e) => setReopeningField('attentionMonth', e.target.value)}>
                   <option value="">Month</option>
@@ -2469,41 +2654,52 @@ function CaseDetailPage() {
                 <span>I have made a previous application for reopening in relation to this matter (item 4).</span>
               </label>
             </div>
-            <div className="form-field"><label className="form-label">Sworn/affirmed at</label><input className="field" data-testid="input-reopening-sworn-at" value={reopeningFields.swornAt} onChange={(e) => setReopeningField('swornAt', e.target.value)} placeholder="Etobicoke" /></div>
-            <div className="form-field"><label className="form-label">Sworn day</label><input className="field" data-testid="input-reopening-sworn-day" value={reopeningFields.swornDay} onChange={(e) => setReopeningField('swornDay', e.target.value)} /></div>
-            <div className="form-field"><label className="form-label">Sworn month</label><select className="select" data-testid="select-reopening-sworn-month" value={reopeningFields.swornMonth} onChange={(e) => setReopeningField('swornMonth', e.target.value)}>{reopeningMonths.map((m) => <option key={m} value={m}>{m}</option>)}</select></div>
-            <div className="form-field"><label className="form-label">Sworn year</label><input className="field" data-testid="input-reopening-sworn-year" value={reopeningFields.swornYear} onChange={(e) => setReopeningField('swornYear', e.target.value)} /></div>
-          </div>
-          {reopeningError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }} data-testid="error-reopening-form">{reopeningError}</div>}
-          <label className="check-row" data-testid="label-reopening-email" style={{ marginTop: 10 }}>
-            <input type="checkbox" data-testid="checkbox-reopening-email" checked={sigEmailOnCreate} onChange={(e) => setSigEmailOnCreate(e.target.checked)} />
-            <span>Email the signing link to the client as soon as it is created</span>
-          </label>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10, alignItems: 'center' }}>
-            <button className="button button-ghost" data-testid="button-preview-reopening" disabled={reopeningBusy || !reopeningFields.clientName.trim()} onClick={previewReopeningForm} style={{ marginTop: 0 }}>{reopeningBusy ? <Loader2 className="animate-spin" size={14} /> : <Eye size={14} />} Save &amp; preview PDF</button>
-            <button className="button button-primary" data-testid="button-send-reopening" disabled={reopeningBusy || !reopeningFields.clientName.trim()} onClick={sendReopeningToClient} style={{ marginTop: 0 }}>{reopeningBusy ? <Loader2 className="animate-spin" size={14} /> : <Mail size={14} />} Save &amp; send to client to sign</button>
-            <span className="muted" style={{ fontSize: 11 }}>The client's signature is stamped on the “Signature of defendant” line when they sign the link.</span>
-          </div>
-        </div>}
-        {sigQuery.isLoading ? <LoadingState rows={2} /> : signatureRequests.length ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            </section>
+            <section className="form-grid">
+              <h3><PenLine size={16} aria-hidden="true" /> Declaration</h3>
+              {reopeningInput('swornAt', 'Sworn/affirmed at', 'sworn-at')}
+              {reopeningInput('swornDay', 'Sworn day', 'sworn-day')}
+              <label className="form-field">
+                <span className="form-label">Sworn month</span>
+                <select className="select" data-testid="select-reopening-sworn-month" value={reopeningFields.swornMonth} onChange={(e) => setReopeningField('swornMonth', e.target.value)}>
+                  {reopeningMonths.map((m) => <option key={m} value={m}>{m}</option>)}
+                </select>
+              </label>
+              {reopeningInput('swornYear', 'Sworn year', 'sworn-year')}
+            </section>
+          </fieldset>
+          <footer className="reopening-footer">
+            {reopeningError && <div role="alert" data-testid="error-reopening-form">{reopeningError}</div>}
+            <label className="check-row" data-testid="label-reopening-email">
+              <input type="checkbox" data-testid="checkbox-reopening-email" disabled={reopeningBusy} checked={sigEmailOnCreate} onChange={(e) => setSigEmailOnCreate(e.target.checked)} />
+              Email signing link now
+            </label>
+            <div className="reopening-actions">
+              <button type="button" ref={reopeningPreviewButton} className="button button-ghost" data-testid="button-preview-reopening" disabled={reopeningBusy || !reopeningFields.clientName.trim()} onClick={previewReopeningForm}>
+                <Eye size={15} /> Save &amp; preview PDF
+              </button>
+              <button type="button" className="button button-primary" data-testid="button-send-reopening" disabled={reopeningBusy || !reopeningFields.clientName.trim()} onClick={sendReopeningToClient}>
+                {reopeningBusy ? <Loader2 className="animate-spin" size={15} /> : sigEmailOnCreate ? <Mail size={15} /> : <PenLine size={15} />}
+                {sigEmailOnCreate ? 'Save & send for signature' : 'Save & create link'}
+              </button>
+            </div>
+          </footer>
+          </Dialog.Content>
+        </Dialog.Portal>
+        </Dialog.Root>
+        {sigQuery.isLoading ? <LoadingState rows={1} /> : sigQuery.isError ? <div role="alert" className="intake-warn">Could not load signature requests.</div> : signatureRequests.length ? (
+          <div className="retainer-requests">
             {signatureRequests.map((request) => {
               const isOpen = openRecordId === request.id;
               const rowRecord = isOpen ? recordQuery.data : undefined;
               return (
                 <div key={request.id}>
                   <div className="sig-row" data-testid={`row-signature-${request.id}`}>
-                    <div className="sig-icon"><PenLine size={14} /></div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: 700, fontSize: 13 }}>{request.title}</div>
-                      <div className="muted" style={{ fontSize: 10, marginTop: 3 }}>
-                        {request.documentName ? `Document · ${request.documentName}` : 'Written agreement'}
-                        {request.status === 'signed' && request.signerName
-                          ? ` · signed by ${request.signerName} ${signatureStamp(request.signedAt)} · signed copy filed on the case`
-                          : request.sendCount
-                            ? ` · emailed ${signatureStamp(request.sentAt)}${request.sendCount > 1 ? ` · ${request.sendCount} sends` : ''}`
-                            : ' · not sent yet'}
-                      </div>
+                    <div className="retainer-request-name">
+                      <strong>{request.title}</strong>
+                      <div className="muted">{request.status === 'signed'
+                        ? [request.signerName, signatureStamp(request.signedAt)].filter(Boolean).join(' · ')
+                        : request.sendCount ? `Sent ${signatureStamp(request.sentAt)}` : 'Not sent'}</div>
                     </div>
                     <div className="sig-row-actions">
                       <span className={`pill pill-${request.status}`} data-testid={`status-signature-${request.id}`}>{request.status}</span>
@@ -2523,7 +2719,7 @@ function CaseDetailPage() {
                       <button className="button button-ghost" data-testid={`button-view-sign-${request.id}`} style={{ minHeight: 28, padding: '0 8px' }} title="View the signed record" onClick={() => setOpenRecordId(isOpen ? '' : request.id)}>
                         <Eye size={13} />
                       </button>
-                      <button className="button button-danger" data-testid={`button-delete-sign-${request.id}`} style={{ minHeight: 28, padding: '0 8px' }} onClick={() => deleteSignatureRequest(request.id)}><Trash2 size={13} /></button>
+                      <button className="button button-danger" data-testid={`button-delete-sign-${request.id}`} aria-label={`Delete request: ${request.title}`} style={{ minHeight: 28, padding: '0 8px' }} onClick={() => deleteSignatureRequest(request.id)}><Trash2 size={13} /></button>
                     </div>
                   </div>
                   {sigNotice[request.id] && <div className="sig-notice" data-testid={`notice-signature-${request.id}`}>{sigNotice[request.id]}</div>}
@@ -2558,7 +2754,7 @@ function CaseDetailPage() {
               );
             })}
           </div>
-        ) : <div className="muted" style={{ fontSize: 12, padding: '6px 0' }}>Nothing sent for signature on this file yet — start from the retainer template, fill the reopening form, or attach an uploaded document.</div>}
+        ) : null}
         {showSigForm && <div className="mini-form" ref={sigFormRef}>
           <div className="form-grid">
             <div className="form-field">
@@ -2566,20 +2762,23 @@ function CaseDetailPage() {
               <input className="field" data-testid="input-sign-title" value={sigForm.title} onChange={(e) => setSigForm({ ...sigForm, title: e.target.value })} placeholder="Retainer agreement" />
             </div>
             <div className="form-field">
-              <label className="form-label">Attached retainer <span className="muted">(filled from the firm template)</span></label>
+              <label className="form-label">Attachment</label>
               <select className="select" data-testid="select-sign-document" value={sigForm.documentId} onChange={(e) => setSigForm({ ...sigForm, documentId: e.target.value })}>
                 <option value="">None — written agreement</option>
                 {docs.filter((doc) => !isSignedCopy(doc)).map((doc) => <option key={doc.id} value={doc.id}>{doc.name}</option>)}
               </select>
-              <div className="muted" style={{ fontSize: 10 }}>{sigForm.documentId ? 'The firm retainer PDF is attached by default — nobody has to pick it. Change only if you need another document.' : 'Generate the retainer PDF above and it attaches automatically.'}</div>
             </div>
             <div className="form-field full">
-              <label className="form-label">Agreement text <span className="muted">(shown under the document)</span></label>
+              <label className="form-label">Agreement text</label>
               <textarea className="textarea" data-testid="input-sign-agreement" style={{ minHeight: 96 }} value={sigForm.agreementText} onChange={(e) => setSigForm({ ...sigForm, agreementText: e.target.value })} placeholder="I, the client, retain Docketline to represent me on this matter…" />
             </div>
           </div>
+          <div className="retainer-actions">
+            <button type="button" className="button button-ghost" data-testid="button-retainer-template" disabled={retainerBusy} onClick={prepareRetainerPdf}><FileText size={13} /> {showRetainer ? 'Reset PDF fields' : 'Prepare PDF'}</button>
+            {attachedRetainerDoc && <button type="button" className="button button-ghost" data-testid="button-view-attached-retainer" onClick={() => void viewRetainerDoc(attachedRetainerDoc)}><Eye size={14} /> View attachment</button>}
+          </div>
           {showRetainer && <div data-testid="section-retainer-builder" style={{ marginTop: 12, borderTop: '1px solid hsl(var(--border))', paddingTop: 12 }}>
-            <div className="section-kicker" style={{ marginBottom: 8 }}>Retainer PDF — fields start from this file and stay editable; sign as the authorized paralegal before generating.</div>
+            <div className="section-kicker" style={{ marginBottom: 8 }}>Review and sign before generating the PDF.</div>
             <div className="form-grid">
               <div className="form-field">
                 <label className="form-label">Client name</label>
@@ -2657,21 +2856,17 @@ function CaseDetailPage() {
             {retainerError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }}>{retainerError}</div>}
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10, alignItems: 'center' }}>
               <button className="button button-primary" data-testid="button-generate-retainer" disabled={retainerBusy || !retainerFields.clientName.trim()} onClick={generateRetainerPdf} style={{ marginTop: 0 }}>{retainerBusy ? <Loader2 className="animate-spin" size={15} /> : <FileText size={15} />} Generate retainer PDF</button>
-              {attachedRetainerDoc && <button type="button" className="button button-ghost" data-testid="button-view-attached-retainer" onClick={() => void viewRetainerDoc(attachedRetainerDoc)} style={{ marginTop: 0 }}><Eye size={14} /> View attached retainer</button>}
-              <span className="muted" style={{ fontSize: 11 }}>The client's signature is stamped on the “Signature of the client” line when they sign the link.</span>
             </div>
           </div>}
           {sigNotice.__template && <div className="sig-notice" data-testid="notice-retainer-template" style={{ marginTop: 10 }}>{sigNotice.__template}</div>}
           <label className="check-row" data-testid="label-sign-email-on-create" style={{ marginTop: 10 }}>
             <input type="checkbox" data-testid="checkbox-sign-email-on-create" checked={sigEmailOnCreate} onChange={(e) => setSigEmailOnCreate(e.target.checked)} />
-            <span>Email the signing link to the client as soon as it is created</span>
+            <span>Email the link to the client immediately</span>
           </label>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
-            <button className="button button-ghost" data-testid="button-retainer-template" onClick={useRetainerTemplate} title="Fill the terms from this file's fee and ticket" style={{ marginTop: 0 }}><FileText size={13} /> Use retainer template</button>
-            <button className="button button-primary" data-testid="button-add-signature" disabled={sigCreate.isPending || !sigForm.title.trim() || (!sigForm.documentId && !sigForm.agreementText.trim())} onClick={addSignatureRequest} style={{ marginTop: 0 }}>{sigCreate.isPending ? <Loader2 className="animate-spin" size={15} /> : <PenLine size={15} />} Create signing link</button>
+            <button className="button button-primary" data-testid="button-add-signature" disabled={retainerBusy || sigCreate.isPending || !sigForm.title.trim() || (!sigForm.documentId && !sigForm.agreementText.trim())} onClick={addSignatureRequest} style={{ marginTop: 0 }}>{sigCreate.isPending ? <Loader2 className="animate-spin" size={15} /> : <PenLine size={15} />} Create signing link</button>
           </div>
           {sigCreate.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }}>Signature request was not created.</div>}
-          <div className="sig-notice" style={{ marginTop: 8 }}>If a retainer is already on this file it is attached automatically, so the client reads the document on the signing page. Email can be re-sent, or the link copied, from the request row at any time.</div>
         </div>}
       </section>
 
@@ -2679,9 +2874,14 @@ function CaseDetailPage() {
       <div className="stack">
         <section id="case-payments" className="card detail-card" data-testid="section-payments">
           <div className="section-head">
-            <div><div className="section-title">Payments</div><div className="section-kicker">A receipt is issued and the case invoice is updated automatically.</div></div>
-            <button className="button button-ghost" data-testid="button-toggle-payment-form" style={{ minHeight: 28, padding: '0 10px', whiteSpace: 'nowrap', flexShrink: 0 }} onClick={() => setShowPaymentForm((v) => !v)}>{showPaymentForm ? <X size={13} /> : <Plus size={13} />} {showPaymentForm ? 'Cancel' : 'Record payment'}</button>
+            <CaseHeading section="payments" />
+            <button type="button" className="button button-ghost" data-testid="button-toggle-payment-form" aria-expanded={showPaymentForm}
+              disabled={paymentPending || (!!paymentAction && !showPaymentForm)}
+              onClick={() => { payment.reset(); setPaymentAction(showPaymentForm ? null : 'new'); }}>
+              {showPaymentForm ? <X size={13} /> : <Plus size={13} />} {showPaymentForm ? 'Cancel' : 'Record payment'}
+            </button>
           </div>
+          <CaseSectionEditor key={id} {...editor} section="payment" title={`Total fee: ${money(item.totalFee)}`} />
           {!payment.isError && lastPayment && (
             <div data-testid="text-payment-receipt" style={{ marginBottom: showPaymentForm ? 12 : 0 }}>
               <div style={{ color: 'hsl(var(--chart-2))', fontSize: 12 }}>Receipt {lastPayment.receipt} issued.</div>
@@ -2701,31 +2901,35 @@ function CaseDetailPage() {
               )}
             </div>
           )}
-          {/* The card used to claim "no payment recorded" on every visit because
-              it only knew about a receipt taken in this session. Show the file's
-              actual receipts so the ledger on screen matches the one in reports;
-              each row can be corrected or removed without re-entering the case. */}
-          {!showPaymentForm && <PaymentsEditor payments={item?.payments || []} onSave={updatePayment} onDelete={deletePayment} onVoid={voidPay} onRefund={refundPay} />}
-          {showPaymentForm && <div style={{ marginTop: 10 }}><PaymentsEditor payments={item?.payments || []} onSave={updatePayment} onDelete={deletePayment} onVoid={voidPay} onRefund={refundPay} /></div>}
-          {showPaymentForm && <div className="mini-form">
-            <div className="form-field"><label className="form-label">Amount (CAD)</label><input className="field" type="number" min="0.01" data-testid="input-payment-amount" value={paymentForm.amount} onChange={(e) => setPaymentForm({ ...paymentForm, amount: e.target.value })} placeholder="250" /></div>
-            <div className="form-grid" style={{ marginTop: 12 }}>
-              <div className="form-field"><label className="form-label">Date</label><input className="field" type="date" data-testid="input-payment-date" value={paymentForm.date} onChange={(e) => setPaymentForm({ ...paymentForm, date: e.target.value })} /></div>
-              <div className="form-field"><label className="form-label">Method</label><select className="select" data-testid="select-payment-method" value={paymentForm.method} onChange={(e) => setPaymentForm({ ...paymentForm, method: e.target.value })}><option>E-transfer</option><option>Cash</option><option>Card</option><option>Cheque</option><option>Money order</option><option>Wire</option><option>Other</option></select></div>
-            </div>
-            <div className="form-grid" style={{ marginTop: 12 }}>
-              <div className="form-field"><label className="form-label">Allocation</label><select className="select" data-testid="select-payment-allocation" value={paymentForm.allocationType} onChange={(e) => setPaymentForm({ ...paymentForm, allocationType: e.target.value })}><option>Installment</option><option>Retainer</option><option>Final Payment</option><option>Disbursement</option><option>General</option></select></div>
-              <div className="form-field"><label className="form-label">Received by</label><input className="field" data-testid="input-payment-received-by" value={paymentForm.receivedBy} onChange={(e) => setPaymentForm({ ...paymentForm, receivedBy: e.target.value })} placeholder="Who handled the money? (optional)" /><div className="muted" style={{ fontSize: 10, marginTop: 5 }}>Optional — printed on the receipt and counted in the day book if entered.</div></div>
-            </div>
-            <input className="field" style={{ marginTop: 12 }} data-testid="input-payment-reference" value={paymentForm.reference} onChange={(e) => setPaymentForm({ ...paymentForm, reference: e.target.value })} placeholder="Reference / transaction no. (optional)" />
-            <input className="field" style={{ marginTop: 12 }} data-testid="input-payment-note" value={paymentForm.note} onChange={(e) => setPaymentForm({ ...paymentForm, note: e.target.value })} placeholder="Optional note" />
-            <button className="button button-primary" data-testid="button-record-payment" disabled={payment.isPending || !paymentForm.amount} onClick={addPayment}>{payment.isPending ? <Loader2 className="animate-spin" size={15} /> : <Plus size={15} />} Record payment</button>
-            {payment.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }} data-testid="error-record-payment">{apiErrorText(payment.error, 'Payment was not recorded.')}</div>}
-          </div>}
+          {showPaymentForm && <form className="payment-form" onSubmit={(event) => { event.preventDefault(); addPayment(); }}>
+            <fieldset className="case-inline-fields" disabled={payment.isPending}>
+              <PaymentFields form={paymentForm} setForm={setPaymentForm} />
+              <div className="payment-actions">
+                <button type="submit" className="button button-primary" data-testid="button-record-payment">
+                  {payment.isPending ? <Loader2 className="animate-spin" size={15} /> : <Plus size={15} />} Record payment
+                </button>
+              </div>
+              {payment.isError && <p role="alert" className="payment-error" data-testid="error-record-payment">{apiErrorText(payment.error, 'Payment was not recorded.')}</p>}
+            </fieldset>
+          </form>}
+          {!!item.payments?.length && <dl className="payment-totals">
+            <div><dt>Net received</dt><dd>{money(item.amountReceived)}</dd></div>
+            {item.retainerSignedDate && (item.creditBalance > 0
+              ? <div><dt>Credit</dt><dd>{money(item.creditBalance)}</dd></div>
+              : <div><dt>Balance due</dt><dd>{money(item.balanceOwing)}</dd></div>)}
+          </dl>}
+          {(voidPayment.isError || refundPayment.isError) && <p role="alert" className="payment-error">
+            {apiErrorText(voidPayment.error ?? refundPayment.error, 'The payment could not be changed.')}
+            {' '}<button type="button" onClick={() => { voidPayment.reset(); refundPayment.reset(); }}>Dismiss</button>
+          </p>}
+          {Array.isArray(item.payments)
+            ? <PaymentsEditor payments={item.payments} action={paymentAction} setAction={setPaymentAction} pending={paymentPending}
+                onSave={updatePayment} onDelete={deletePayment} onVoid={voidPay} onRefund={refundPay} />
+            : <p role="alert" className="payment-error">Payment history unavailable. <button type="button" onClick={() => detail.refetch()}>Retry</button></p>}
         </section>
         <section id="case-notes" className="card detail-card" data-testid="section-notes">
           <div className="section-head">
-            <div><div className="section-title">Notes</div><div className="section-kicker">Leave a clear breadcrumb for future you.</div></div>
+            <CaseHeading section="notes" />
             <button className="button button-ghost" data-testid="button-toggle-note-form" style={{ minHeight: 28, padding: '0 10px', whiteSpace: 'nowrap', flexShrink: 0 }} onClick={() => setShowNoteForm((v) => !v)}>{showNoteForm ? <X size={13} /> : <Plus size={13} />} {showNoteForm ? 'Cancel' : 'Add note'}</button>
           </div>
           {showNoteForm && <div className="mini-form">
@@ -2754,8 +2958,7 @@ function CaseDetailPage() {
       {/* ── CLIENT PORTAL ── */}
       <section id="case-portal" className="card detail-card" data-testid="section-portal">
         <div className="section-head">
-          <div><div className="section-title">Client portal</div><div className="section-kicker">A private link this client can open to see their cases, dates, and documents.</div></div>
-          <Link2 size={18} className="muted" />
+          <CaseHeading section="portal">Client portal</CaseHeading>
         </div>
         {portalUrl ? (
           <>
@@ -2796,10 +2999,17 @@ function CaseDetailPage() {
       </div>
     )}
     {/* Retainer preview dialog — portalled so the fixed overlay covers the page. */}
-    {retainerViewOpen && createPortal(
-      <div className="casefile-viewer" role="dialog" aria-modal="true" aria-label={retainerView?.name || 'Retainer document'} onClick={closeRetainerView} data-testid="dialog-retainer-viewer">
+    <Dialog.Root open={retainerViewOpen} onOpenChange={(open) => { if (!open) closeRetainerView(); }}>
+      <Dialog.Portal>
+      <Dialog.Overlay className="preview-backdrop" />
+      <Dialog.Content className="casefile-viewer" aria-describedby={undefined} onClick={closeRetainerView} data-testid="dialog-retainer-viewer"
+        onCloseAutoFocus={(event) => {
+          if (!reopeningPreviewButton.current) return;
+          event.preventDefault();
+          reopeningPreviewButton.current.focus({ preventScroll: true });
+        }}>
         <div className="casefile-viewer-bar" onClick={(event) => event.stopPropagation()}>
-          <span>{retainerView?.name || 'Retainer document'}</span>
+          <Dialog.Title asChild><span>{retainerView?.name || (showReopeningForm ? 'Reopening application' : 'Retainer document')}</span></Dialog.Title>
           {retainerView && <a className="button casefile-viewer-link" href={retainerView.url} target="_blank" rel="noopener noreferrer">Open in new tab</a>}
           <button type="button" className="casefile-viewer-step" aria-label="Close" onClick={closeRetainerView}><X size={15} /></button>
         </div>
@@ -2816,9 +3026,9 @@ function CaseDetailPage() {
                     ? <PdfPages src={retainerView.url} />
                     : <div className="casefile-viewer-none">No preview for this file type. <a href={retainerView.url} download={retainerView.name}>Download it</a>.</div>}
         </div>
-      </div>,
-      document.body,
-    )}
+      </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   </>;
 }
 
