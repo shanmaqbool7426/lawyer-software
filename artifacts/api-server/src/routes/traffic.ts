@@ -119,6 +119,7 @@ import {
   getCaseRows,
   getNextCaseNumber,
   getNextReceiptNumber,
+  toNote,
   getNotificationFeed,
   normaliseTickets,
   toCase,
@@ -1148,13 +1149,7 @@ router.patch("/cases/:id/notes/:noteId", async (req, res): Promise<void> => {
   if (data.clientVisible !== undefined) note.clientVisible = data.clientVisible;
   await note.save();
   res.json(
-    UpdateNoteResponse.parse({
-      id: note.id,
-      text: note.text,
-      author: note.author,
-      clientVisible: note.clientVisible ?? false,
-      createdAt: note.createdAt,
-    }),
+    UpdateNoteResponse.parse(toNote(note)),
   );
 });
 
@@ -1369,9 +1364,9 @@ async function afterDocumentSaved(
   }
   await CaseModel.updateOne({ id: caseItem.id, tenantId }, { $set: caseSet });
   if (caseSet.disclosureReceivedDate) {
-    await addNote(tenantId, caseItem.id, `Disclosure received — "${docName}" added to the file.`, author);
+    await createAuditNote(tenantId, caseItem.id, `Disclosure received — "${docName}" added to the file.`, author);
   } else if (caseSet.disclosureRequestedDate) {
-    await addNote(tenantId, caseItem.id, `Disclosure requested — "${docName}" added to the file.`, author);
+    await createAuditNote(tenantId, caseItem.id, `Disclosure requested — "${docName}" added to the file.`, author);
   }
   if (category === "confirmation") {
     await createAuditNote(
@@ -1669,7 +1664,7 @@ router.delete("/cases/:id/documents/:documentId", async (req, res): Promise<void
   await CaseModel.updateOne({ id: parsed.data.id, tenantId }, { $set: { updatedAt: new Date() } });
   // A paper leaving the file is part of the file's history.
   const label = DOCUMENT_CATEGORY_LABELS[documentCategoryOf(removed)];
-  await addNote(tenantId, caseItem.id, `Document removed — ${label}: "${removed.name}".`, memberName(res));
+  await createAuditNote(tenantId, caseItem.id, `Document removed — ${label}: "${removed.name}".`, memberName(res));
   res.sendStatus(204);
 });
 
@@ -2331,7 +2326,7 @@ router.post("/cases/:id/retainer", async (req, res): Promise<void> => {
     uploadedBy: author,
     meta,
   });
-  await addNote(
+  await createAuditNote(
     tenantId,
     caseItem.id,
     `Retainer agreement prepared from template${fields.paralegalName ? ` — signed by ${fields.paralegalName}` : ""}. Client signature requested next.`,
@@ -2442,7 +2437,7 @@ router.post("/cases/:id/reopening-form", async (req, res): Promise<void> => {
     uploadedBy: author,
     meta,
   });
-  await addNote(
+  await createAuditNote(
     tenantId,
     caseItem.id,
     `Reopening application (Form 102.1) prepared for ${fields.clientName}. Client signature requested next.`,
@@ -3307,7 +3302,7 @@ publicRouter.post("/sign/:token", async (req, res): Promise<void> => {
       { id: request.id },
       { $set: { signedDocumentId: filed?.id ?? null } },
     );
-    await addNote(
+    await createAuditNote(
       request.tenantId,
       request.caseId,
       `Signature received — "${request.title}" signed by ${parsed.data.signerName}. Signed copy filed on the case under ${fileCategory === "filing" ? "Filing / NOI" : "Retainer"}.`,
@@ -3315,7 +3310,7 @@ publicRouter.post("/sign/:token", async (req, res): Promise<void> => {
     );
   } catch (error) {
     logger.error({ err: error, requestId: request.id }, "could not file the signed retainer");
-    await addNote(
+    await createAuditNote(
       request.tenantId,
       request.caseId,
       `Signature received — "${request.title}" signed by ${parsed.data.signerName}. The signed PDF could not be generated; attach the signed copy manually.`,

@@ -9,6 +9,7 @@ import {
   OrganizationModel,
   PaymentModel,
   SignatureRequestModel,
+  type Note,
 } from "@workspace/db";
 
 export const CASE_STATUSES = [
@@ -524,13 +525,7 @@ export async function getCaseDetail(tenantId: string, id: string) {
   ]);
   return {
     ...caseItem,
-    notes: notes.map((note) => ({
-      id: note.id,
-      text: note.text,
-      author: note.author,
-      clientVisible: note.clientVisible ?? false,
-      createdAt: note.createdAt,
-    })),
+    notes: notes.map(toNote),
     courtDates: courtDates.map((courtDate) => ({
       id: courtDate.id,
       date: courtDate.date,
@@ -544,12 +539,42 @@ export async function getCaseDetail(tenantId: string, id: string) {
   };
 }
 
+// Wording of the notes the software writes itself, used only to recognise rows
+// saved before notes carried the `system` flag.
+const LEGACY_SYSTEM_NOTES = [
+  /^Status changed from .+ to .+$/,
+  /^Status set to Not Retained$/,
+  /^(Payment|Refund)( R-\d{4}-\d+)? updated( — .+)?\.$/,
+  /^(Payment|Refund) of \$-?[\d.]+( \(R-\d{4}-\d+\))? (deleted|voided|force-deleted|issued for payment)/,
+  /^Disclosure (received|requested) — ".*" added to the file\.$/,
+  /^Court confirmation filed — "/,
+  /^Document removed — .+: "/,
+  /^Retainer agreement prepared from template/,
+  /^Reopening application \(Form 102\.1\) prepared for /,
+  /^Signature request sent — "/,
+  /^Signature link emailed to \S+ — "/,
+  /^Signature received — "/,
+];
+
+/** API shape of a note, with `system` telling case activity from staff notes. */
+export function toNote(note: Pick<Note, "id" | "text" | "author" | "clientVisible" | "system" | "createdAt">) {
+  return {
+    id: note.id,
+    text: note.text,
+    author: note.author,
+    clientVisible: note.clientVisible ?? false,
+    system: note.system ?? (!note.clientVisible && LEGACY_SYSTEM_NOTES.some((pattern) => pattern.test(note.text))),
+    createdAt: note.createdAt,
+  };
+}
+
 export async function addNote(
   tenantId: string,
   caseId: string,
   text: string,
   author = "Admin",
   clientVisible = false,
+  system = false,
 ) {
   const note = await NoteModel.create({
     id: randomUUID(),
@@ -558,14 +583,9 @@ export async function addNote(
     text,
     author,
     clientVisible,
+    system,
   });
-  return {
-    id: note.id,
-    text: note.text,
-    author: note.author,
-    clientVisible: note.clientVisible ?? false,
-    createdAt: note.createdAt,
-  };
+  return toNote(note);
 }
 
 export async function getNextCaseNumber(tenantId: string) {
@@ -595,8 +615,9 @@ export async function getNextReceiptNumber(tenantId: string, dateStr: string) {
   return `R-${year}-${String(counter!.value).padStart(4, "0")}`;
 }
 
-export async function createAuditNote(tenantId: string, caseId: string, text: string) {
-  await addNote(tenantId, caseId, text);
+/** Record something the software did; shown under Activity, not with staff notes. */
+export async function createAuditNote(tenantId: string, caseId: string, text: string, author?: string) {
+  await addNote(tenantId, caseId, text, author, false, true);
 }
 
 // A bare YYYY-MM-DD is a calendar day, not a UTC instant — parsing it with

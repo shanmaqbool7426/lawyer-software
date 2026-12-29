@@ -11,5 +11,6 @@ export interface Note {
   text: string;
   /** @nullable */
   author?: string | null;
+  system?: boolean;
   createdAt: Date;
 }

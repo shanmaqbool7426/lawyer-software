@@ -188,6 +188,9 @@ const noteSchema = new Schema(
     text: { type: String, required: true },
     author: { type: String, default: null },
     clientVisible: { type: Boolean, default: false },
+    // true = written by the software, false = typed by a person. Null on rows
+    // saved before the flag existed; the API works those out from their wording.
+    system: { type: Boolean, default: null },
     createdAt: { type: Date, default: () => new Date() },
   },
   { versionKey: false },

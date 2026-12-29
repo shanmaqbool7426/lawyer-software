@@ -361,6 +361,8 @@ export interface Note {
   /** @nullable */
   author?: string | null;
   clientVisible?: boolean;
+  /** Written by the software rather than typed by a person. */
+  system?: boolean;
   createdAt: string;
 }
 

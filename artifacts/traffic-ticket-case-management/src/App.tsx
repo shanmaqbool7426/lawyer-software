@@ -7,7 +7,7 @@ import { Toaster } from '@/components/ui/toaster';
 import {
   AlertCircle, AlertTriangle, ArrowDownToLine, ArrowLeft, ArrowRight, BadgeCheck, BarChart3, Bell, BriefcaseBusiness,
   Calendar, CalendarClock, Camera, Check, ClipboardList, Copy, Download, ExternalLink, Eye, FilePlus2,
-  FileSpreadsheet, FileText, FolderOpen, Import, KeyRound, LayoutDashboard, Link2, Loader2, LogOut, Mail,
+  FileSpreadsheet, FileText, FolderOpen, History, Import, KeyRound, LayoutDashboard, Link2, Loader2, LogOut, Mail,
   NotebookPen, PenLine, Phone, Plus, Receipt, Search, Settings2, Ticket, Trash2, TrendingUp,
   Upload, UserRound, Users, UsersRound, X, ReceiptText, Wallet, CalendarDays, Gavel, RefreshCw, MessageCircle,
 } from 'lucide-react';
@@ -1776,6 +1776,7 @@ function CaseFile({ id }: { id: string }) {
   const sectionHighlight = useRef<Animation | null>(null);
   const [showCourtForm, setShowCourtForm] = useState(false);
   const [showNoteForm, setShowNoteForm] = useState(false);
+  const [showActivity, setShowActivity] = useState(false);
   const [showSigForm, setShowSigForm] = useState(false);
   // Reopening application (Ontario Form 102.1, Early Resolution): the office
   // fills the court form from the file, saves the PDF under Filing / NOI, and
@@ -2371,6 +2372,10 @@ function CaseFile({ id }: { id: string }) {
 
   if (detail.isLoading) return <><PageHeader eyebrow="Case file" title="Loading case…" /><LoadingState rows={6} /></>;
   if (detail.isError || !item) return <><PageHeader eyebrow="Case file" title="Case unavailable" /><ErrorState onRetry={() => detail.refetch()} /></>;
+  // Staff notes stay in the list; what the software recorded sits behind the Activity button.
+  const allNotes = [...(item.notes || [])].sort((x, y) => String(y.createdAt).localeCompare(String(x.createdAt)));
+  const staffNotes = allNotes.filter((entry) => !entry.system);
+  const activityNotes = allNotes.filter((entry) => entry.system);
   const tickets = item.tickets?.length ? item.tickets : (item.ticketNumber || item.statuteCode || item.offenceDescription ? [item] : []);
   const editor = { item, saveSection, busy: update.isPending };
   const nextAppearance = courtDates.find((entry) => (daysUntil(entry.date) ?? -1) >= 0);
@@ -2930,7 +2935,10 @@ function CaseFile({ id }: { id: string }) {
         <section id="case-notes" className="card detail-card" data-testid="section-notes">
           <div className="section-head">
             <CaseHeading section="notes" />
+            <div className="button-row">
+            {activityNotes.length > 0 && <button className="button button-ghost" data-testid="button-toggle-activity" aria-expanded={showActivity} aria-controls="case-activity" title="What the system recorded on this file" style={{ minHeight: 28, padding: '0 10px' }} onClick={() => setShowActivity((v) => !v)}><History size={13} /> {showActivity ? 'Hide activity' : 'Activity'} <span className="mono">{activityNotes.length}</span></button>}
             <button className="button button-ghost" data-testid="button-toggle-note-form" style={{ minHeight: 28, padding: '0 10px', whiteSpace: 'nowrap', flexShrink: 0 }} onClick={() => setShowNoteForm((v) => !v)}>{showNoteForm ? <X size={13} /> : <Plus size={13} />} {showNoteForm ? 'Cancel' : 'Add note'}</button>
+            </div>
           </div>
           {showNoteForm && <div className="mini-form">
             <textarea className="textarea" data-testid="input-case-note" value={noteText} onChange={(e) => setNoteText(e.target.value)} placeholder="e.g. Client sent disclosure by email…" />
@@ -2938,9 +2946,9 @@ function CaseFile({ id }: { id: string }) {
             <button className="button button-primary" data-testid="button-add-note" disabled={note.isPending || !noteText.trim()} onClick={addNote}>{note.isPending ? <Loader2 className="animate-spin" size={15} /> : <NotebookPen size={15} />} Add note</button>
             {note.isError && <div style={{ color: 'hsl(var(--destructive))', fontSize: 11, marginTop: 8 }}>Note was not added.</div>}
           </div>}
-          {(item.notes || []).length ? (
+          {staffNotes.length ? (
             <div className="notes-list" data-testid="list-case-notes">
-              {[...(item.notes || [])].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).map((entry) => (
+              {staffNotes.map((entry) => (
                 <div className="note-row" key={entry.id} data-testid={`row-note-${entry.id}`}>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div className="note-meta">{dateLabel(entry.createdAt)}{entry.clientVisible ? <span className="pill pill-shared" style={{ marginLeft: 6 }}>CLIENT</span> : null}</div>
@@ -2954,6 +2962,15 @@ function CaseFile({ id }: { id: string }) {
               ))}
             </div>
           ) : <div className="muted" style={{ fontSize: 12, padding: '6px 0' }}>No notes on this file yet.</div>}
+          {showActivity && activityNotes.length > 0 && <div id="case-activity" className="case-activity" data-testid="list-case-activity">
+            <h3><History size={13} aria-hidden="true" /> Activity</h3>
+            {activityNotes.map((entry) => (
+              <div className="activity-row" key={entry.id} data-testid={`row-activity-${entry.id}`}>
+                <div className="note-meta">{dateLabel(entry.createdAt)}</div>
+                <div className="note-text">{entry.text}</div>
+              </div>
+            ))}
+          </div>}
         </section>
       {/* ── CLIENT PORTAL ── */}
       <section id="case-portal" className="card detail-card" data-testid="section-portal">

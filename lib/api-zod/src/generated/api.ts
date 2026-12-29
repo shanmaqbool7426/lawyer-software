@@ -731,6 +731,7 @@ export const GetCaseResponse = zod.object({
   "text": zod.string(),
   "author": zod.string().nullish(),
   "clientVisible": zod.boolean().optional(),
+  "system": zod.boolean().optional(),
   "createdAt": zod.coerce.date()
 })),
   "courtDates": zod.array(zod.object({
@@ -999,6 +1000,7 @@ export const UpdateNoteResponse = zod.object({
   "text": zod.string(),
   "author": zod.string().nullish(),
   "clientVisible": zod.boolean().optional(),
+  "system": zod.boolean().optional(),
   "createdAt": zod.coerce.date()
 })
 
@@ -1012,6 +1014,7 @@ export const CreateNoteResponse = zod.object({
   "text": zod.string(),
   "author": zod.string().nullish(),
   "clientVisible": zod.boolean().optional(),
+  "system": zod.boolean().optional(),
   "createdAt": zod.coerce.date()
 })
 

@@ -331,6 +331,10 @@
 .note-meta { color:hsl(var(--muted-foreground)); font:700 10px var(--app-font-mono); text-transform:uppercase; letter-spacing:.04em; }
 .note-text { font-size:12px; line-height:1.5; margin-top:4px; white-space:pre-wrap; overflow-wrap:anywhere; }
 @media (max-width: 720px) { .note-row { flex-wrap:wrap; } }
+.case-activity { margin-top:14px; padding:12px 14px; border-radius:10px; background:hsl(var(--muted) / .5); max-height:360px; overflow-y:auto; }
+.case-activity h3 { display:flex; align-items:center; gap:6px; margin:0 0 8px; font-size:12px; font-weight:600; }
+.activity-row { padding:8px 0; border-top:1px solid hsl(var(--border)); }
+.activity-row .note-text { color:hsl(var(--muted-foreground)); margin-top:2px; }
 .timeline { position:relative; padding-left:25px; }
 .timeline:before { content:''; position:absolute; left:5px; top:5px; bottom:3px; width:1px; background:hsl(var(--border)); }
 .timeline-item { position:relative; padding-bottom:22px; }

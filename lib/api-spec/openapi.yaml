@@ -1464,6 +1464,7 @@ components:
         author: { type: ["string", "null"] }
         createdAt: { type: string, format: date-time }
         clientVisible: { type: boolean }
+        system: { type: boolean, description: Written by the software rather than typed by a person. }
     NoteInput:
       type: object
       required: [text]
